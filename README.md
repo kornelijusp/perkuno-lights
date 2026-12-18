@@ -37,5 +37,5 @@ Paprastas ir gražus Perkuno LED dekoracijų valdymo puslapis, veikiantis ant st
 todėl išlieka ir po gamyklinio atstatymo. Valdymas tik namų Wi-Fi tinkle. Pilnas WLED – adresu `/?wled`.
 
 ## License
-[EUPL-1.2](LICENSE). WLED itself is EUPL-1.2, © Christian Schwinne and individual WLED contributors.
+[EUPL-1.2](LICENSE), copyright notices in [NOTICE](NOTICE). WLED itself is EUPL-1.2, © Christian Schwinne and individual WLED contributors.
 Perkuno Lights is not affiliated with the WLED project or SMLIGHT.

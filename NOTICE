@@ -1,0 +1,9 @@
+Perkuno Lights
+Copyright (c) 2026 Kornelijus Petronis (Perkuno)
+Licensed under the EUPL v. 1.2 (see LICENSE).
+
+This repository builds on WLED (firmware/wled, git submodule):
+Copyright (c) 2016-present Christian Schwinne and individual WLED contributors,
+licensed under the EUPL v. 1.2 or later. https://github.com/wled/WLED
+
+Perkuno Lights is not affiliated with the WLED project or SMLIGHT.
