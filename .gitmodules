@@ -1,0 +1,4 @@
+[submodule "firmware/wled"]
+	path = firmware/wled
+	url = https://github.com/wled/WLED.git
+	shallow = true

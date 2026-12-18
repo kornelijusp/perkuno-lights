@@ -1,0 +1,10 @@
+web/node_modules/
+web/dist/
+web/backups/
+web/screenshots-review/
+web/e2e-result.json
+*.log
+.env
+.DS_Store
+firmware/out/
+firmware/usermods/perkuno_ui/perkuno_ui_data.h

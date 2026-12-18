@@ -1,0 +1,5 @@
+{
+  "name": "perkuno_ui",
+  "build": { "libArchive": false },
+  "dependencies": {}
+}

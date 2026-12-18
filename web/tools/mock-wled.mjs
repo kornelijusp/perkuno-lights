@@ -1,0 +1,174 @@
+#!/usr/bin/env node
+// WLED 16.0.1 imitation for UI development and browser tests (HTTP JSON API + /ws WebSocket + /upload + /edit).
+// Behaviour lives in tools/wled-core.mjs (shared with the in-browser demo); lists come from tools/wled-16.0.1.json.
+//   node tools/mock-wled.mjs --port 8901 --name "Stiklo blokelis" --serve dist/index.htm.gz --peer 127.0.0.1:8902 --fullui
+// Test hooks (not in real WLED): GET /__mock/state, GET /__mock/log, POST /__mock/reset
+import http from 'node:http';
+import { readFileSync, existsSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
+import { WebSocketServer } from 'ws';
+import { createWled } from './wled-core.mjs';
+
+const arg = (k, d) => {
+  const i = process.argv.indexOf(`--${k}`);
+  return i > 0 ? process.argv[i + 1] : d;
+};
+const flag = (k) => process.argv.includes(`--${k}`);
+const PORT = Number(arg('port', 8901));
+const NAME = arg('name', 'Stiklo blokelis');
+const SERVE = arg('serve', '');
+const PEERS = (arg('peer', '') || '').split(',').filter(Boolean);
+const data = JSON.parse(readFileSync(new URL('./wled-16.0.1.json', import.meta.url), 'utf8'));
+const dev = createWled({ data, name: NAME, leds: Number(arg('leds', 60)), audio: !flag('no-audio'), peers: PEERS, ip: `127.0.0.1:${PORT}` });
+const log = [];
+
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': '*', 'Access-Control-Allow-Headers': '*' };
+const json = (res, obj, code = 200) => {
+  res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...CORS });
+  res.end(JSON.stringify(obj));
+};
+const page = (res, html, code = 200) => {
+  res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8', ...CORS });
+  res.end(html);
+};
+
+// In-memory LittleFS: WLED serves /index.htm(.gz) from here instead of its built-in UI (wled_server.cpp handleStaticContent).
+const BUILTIN_UI = gzipSync(Buffer.from('<!doctype html><title>WLED</title><h1>WLED built-in UI (mock)</h1>'));
+const files = new Map();
+if (SERVE && existsSync(SERVE)) files.set(SERVE.endsWith('.gz') ? '/index.htm.gz' : '/index.htm', readFileSync(SERVE));
+if (flag('fullui')) files.set('/wled.htm.gz', BUILTIN_UI);
+const fsUsedKb = () => 12 + Math.ceil([...files.values()].reduce((a, b) => a + b.length, 0) / 1024);
+const info = () => dev.info({ ws: wss.clients.size, fs: { u: fsUsedKb(), t: 983, pmt: 0 }, uptime: Math.round(process.uptime()) });
+
+function sendFile(res, path) {
+  const gzPath = files.has(path) ? null : path + '.gz';
+  const buf = files.get(path) ?? files.get(gzPath);
+  if (!buf) return false;
+  const encoded = !!gzPath; // asked for x, stored x.gz -> send with Content-Encoding like AsyncWebServer
+  res.writeHead(200, { 'Content-Type': path.includes('.htm') ? 'text/html' : 'application/octet-stream', ...(encoded ? { 'Content-Encoding': 'gzip' } : {}), ...CORS });
+  res.end(buf);
+  return true;
+}
+
+function parseMultipart(buf, ctype) {
+  const m = /boundary=(?:"([^"]+)"|([^;]+))/.exec(ctype || '');
+  if (!m) return null;
+  const boundary = Buffer.from('--' + (m[1] || m[2]));
+  const start = buf.indexOf(boundary);
+  const headEnd = buf.indexOf('\r\n\r\n', start);
+  const head = buf.subarray(start, headEnd).toString();
+  const fn = /filename="([^"]*)"/.exec(head);
+  const end = buf.indexOf(boundary, headEnd);
+  if (!fn || headEnd < 0 || end < 0) return null;
+  return { filename: fn[1], data: buf.subarray(headEnd + 4, end - 2) };
+}
+
+const broadcast = () => {
+  const msg = JSON.stringify({ state: dev.snapshot(), info: info() });
+  for (const c of wss.clients) if (c.readyState === 1) c.send(msg);
+};
+dev.onChange(() => setTimeout(broadcast, 20));
+
+function handlePatch(body, res, via) {
+  let p;
+  try {
+    p = JSON.parse(body || '{}');
+  } catch {
+    if (res) json(res, { error: 9 }, 400);
+    return;
+  }
+  log.push({ t: Date.now(), via, patch: p });
+  dev.apply(p);
+  if (res) json(res, p.v ? dev.snapshot() : { success: true });
+}
+
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://x');
+  const path = url.pathname;
+  if (req.method === 'OPTIONS') return res.writeHead(200, { ...CORS, 'Access-Control-Max-Age': '7200' }), res.end();
+  if (req.method === 'POST' && (path === '/json/state' || path === '/json')) {
+    let body = '';
+    req.on('data', (d) => (body += d));
+    req.on('end', () => handlePatch(body, res, 'http'));
+    return;
+  }
+  if (req.method === 'POST' && path === '/upload') {
+    const chunks = [];
+    req.on('data', (d) => chunks.push(d));
+    req.on('end', () => {
+      const part = parseMultipart(Buffer.concat(chunks), req.headers['content-type']);
+      if (!part) return page(res, 'Bad upload', 400);
+      const name = part.filename.startsWith('/') ? part.filename : '/' + part.filename;
+      files.set(name, Buffer.from(part.data));
+      log.push({ t: Date.now(), via: 'upload', patch: { name, size: part.data.length } });
+      res.writeHead(200, { 'Content-Type': 'text/plain', ...CORS });
+      res.end('File Uploaded!');
+    });
+    return;
+  }
+  if (path === '/edit') {
+    const func = url.searchParams.get('func') || (url.searchParams.has('list') ? 'list' : '');
+    if (func === 'list') return json(res, [...files.entries()].map(([name, b]) => ({ name: name.slice(1), type: 'file', size: b.length })));
+    let fp = url.searchParams.get('path') || '';
+    if (!fp) return page(res, 'Missing path', 400);
+    if (!fp.startsWith('/')) fp = '/' + fp;
+    if (!files.has(fp)) return page(res, 'Not found', 404);
+    if (func === 'delete') { files.delete(fp); log.push({ t: Date.now(), via: 'delete', patch: { name: fp } }); return page(res, 'File deleted'); }
+    if (func === 'download' || func === 'edit') { res.writeHead(200, { 'Content-Type': 'application/octet-stream', ...CORS }); return res.end(files.get(fp)); }
+    return page(res, 'Invalid function', 400);
+  }
+  if (req.method === 'POST' && path === '/__mock/reset') {
+    log.length = 0;
+    dev.reset();
+    return json(res, { ok: true });
+  }
+  switch (path) {
+    case '/json':
+    case '/json/si':
+      return json(res, { state: dev.snapshot(), info: info(), effects: data.effects, palettes: data.palettes });
+    case '/json/state': return json(res, dev.snapshot());
+    case '/json/info': return json(res, info());
+    case '/json/eff': return json(res, data.effects);
+    case '/json/pal': return json(res, data.palettes);
+    case '/json/fxdata': return json(res, data.fxdata);
+    case '/json/nodes': return json(res, { nodes: dev.nodes() });
+    case '/presets.json': return json(res, dev.presets());
+    case '/__mock/state': return json(res, { state: dev.snapshot(), presets: dev.presets() });
+    case '/__mock/log': return json(res, log);
+    case '/settings': return page(res, '<h1>WLED settings (mock)</h1>');
+    case '/':
+    case '/index.htm':
+      // --serve re-reads the build on every request so a rebuild shows up without restarting the mock
+      if (SERVE && existsSync(SERVE) && files.has('/index.htm.gz')) files.set('/index.htm.gz', readFileSync(SERVE));
+      if (sendFile(res, '/index.htm')) return;
+      res.writeHead(200, { 'Content-Type': 'text/html', 'Content-Encoding': 'gzip', ...CORS });
+      return res.end(BUILTIN_UI);
+    default:
+      if (req.method === 'GET' && sendFile(res, path)) return;
+      return page(res, 'Not found', 404);
+  }
+});
+
+const wss = new WebSocketServer({ noServer: true });
+server.on('upgrade', (req, socket, head) => {
+  if (new URL(req.url, 'http://x').pathname !== '/ws') return socket.destroy();
+  wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+});
+wss.on('connection', (ws) => {
+  ws.send(JSON.stringify({ state: dev.snapshot(), info: info() }));
+  ws.on('message', (m) => {
+    const text = m.toString();
+    let p;
+    try {
+      p = JSON.parse(text);
+    } catch {
+      return; // WLED ignores non-JSON frames too
+    }
+    if (p.v === true && Object.keys(p).length === 1) return ws.send(JSON.stringify({ state: dev.snapshot(), info: info() }));
+    handlePatch(text, null, 'ws');
+  });
+});
+
+setInterval(() => dev.tick(), 1000);
+
+server.listen(PORT, '0.0.0.0', () => console.log(`mock WLED "${NAME}" on :${PORT} (effects ${data.effects.length}, palettes ${data.palettes.length})`));

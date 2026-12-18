@@ -1,0 +1,112 @@
+// Shapes of the WLED JSON API used by this UI (checked against WLED v16.0.1 json.cpp).
+export type RGB = number[]; // [r, g, b] or [r, g, b, w]
+
+export interface Segment {
+  id: number;
+  start: number;
+  stop: number;
+  len?: number;
+  on: boolean;
+  bri: number;
+  col: RGB[];
+  fx: number;
+  sx: number;
+  ix: number;
+  pal: number;
+  sel?: boolean;
+  n?: string;
+  [k: string]: unknown;
+}
+
+export interface Nightlight {
+  on: boolean;
+  dur: number; // minutes, 1..255
+  mode: number; // 0 instant, 1 fade, 2 color fade, 3 sunrise
+  tbri: number;
+  rem: number; // seconds left, -1 when off
+}
+
+export interface WledState {
+  on: boolean;
+  bri: number;
+  transition?: number;
+  ps: number;
+  pl: number;
+  nl: Nightlight;
+  mainseg?: number;
+  seg: Segment[];
+  AudioReactive?: { on: boolean };
+  [k: string]: unknown;
+}
+
+export interface WledInfo {
+  ver: string;
+  vid?: number;
+  name: string;
+  ip?: string;
+  mac?: string;
+  arch?: string;
+  leds: { count: number; pwr?: number; fps?: number; maxpwr?: number };
+  wifi?: { signal?: number; rssi?: number };
+  u?: Record<string, unknown>;
+  /** Added by the Perkuno firmware usermod (perkuno_ui): built-in UI version and the stock WLED UI path. */
+  perkuno?: { ui?: string; full?: string };
+  [k: string]: unknown;
+}
+
+export interface WledNode {
+  name: string;
+  type: number;
+  ip: string;
+  age: number;
+  vid: number;
+}
+
+export interface Preset {
+  n?: string;
+  ql?: string;
+  on?: boolean;
+  bri?: number;
+  seg?: SegPatch | SegPatch[];
+  playlist?: unknown;
+  [k: string]: unknown;
+}
+
+export type Presets = Record<string, Preset>;
+
+export type SegPatch = {
+  id?: number;
+  on?: boolean;
+  bri?: number;
+  col?: RGB[];
+  fx?: number;
+  fxdef?: boolean; // WLED: load the effect's default speed/intensity/palette before the values in this patch
+  sx?: number;
+  ix?: number;
+  pal?: number;
+  sel?: boolean;
+  n?: string;
+};
+
+export interface StatePatch {
+  on?: boolean | 't';
+  bri?: number;
+  transition?: number;
+  ps?: number;
+  nl?: Partial<Nightlight>;
+  seg?: SegPatch | SegPatch[];
+  psave?: number;
+  pdel?: number;
+  n?: string;
+  ib?: boolean;
+  sb?: boolean;
+  v?: boolean;
+  [k: string]: unknown;
+}
+
+export interface WledSnapshot {
+  state: WledState;
+  info: WledInfo;
+  effects: string[];
+  palettes: string[];
+}
