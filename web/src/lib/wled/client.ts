@@ -72,6 +72,23 @@ export class WledClient {
     return r.nodes ?? [];
   }
 
+  async postJson(path: string, body: unknown): Promise<void> {
+    const r = await this.f(this.base + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status} ${path}`);
+  }
+
+  /** Writes a small file to the device filesystem (WLED POST /upload, the file name is the path). */
+  async upload(name: string, text: string): Promise<void> {
+    const fd = new FormData();
+    fd.append('data', new Blob([text], { type: 'application/json' }), name);
+    const r = await this.f(this.base + '/upload', { method: 'POST', body: fd });
+    if (!r.ok) throw new Error(`HTTP ${r.status} /upload`);
+  }
+
   get wsOpen(): boolean {
     return !!this.ws && this.ws.readyState === 1;
   }

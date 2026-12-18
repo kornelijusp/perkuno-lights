@@ -1,10 +1,35 @@
 import { WledClient, type ConnStatus, type WsMessage } from './wled/client';
 import { applyPatch, mainSegIndex } from './wled/patch';
-import type { Presets, RGB, StatePatch, WledInfo, WledNode, WledState } from './wled/types';
-import { colorPatch, freePresetId, parseFxData, scenePatch, type SceneDef } from './catalog';
+import type { Presets, RGB, SegPatch, StatePatch, WledInfo, WledNode, WledState } from './wled/types';
+import {
+  DEFAULT_FAVS,
+  SCENES,
+  colorPatch,
+  freePresetId,
+  fxDefaults,
+  lookKey,
+  parseFxData,
+  scenePatch,
+  type SceneDef,
+  type SliderKey,
+} from './catalog';
+import { whiteAt } from './color';
 import { throttle } from './throttle';
 
 export type Status = 'loading' | 'ready' | 'offline';
+
+/** Another decoration on the same network (from WLED /json/nodes), with its sync membership. */
+export interface Peer {
+  ip: string;
+  name: string;
+  base: string;
+  ok: boolean;
+  on: boolean;
+  linked: boolean;
+}
+
+const FAV_FILE = '/fav.json';
+const SLIDER_KEYS: SliderKey[] = ['sx', 'ix', 'c1', 'c2', 'c3'];
 
 /** Live model of one WLED device. All writes are optimistic; the WebSocket echo reconciles. */
 export class Device {
@@ -17,6 +42,8 @@ export class Device {
   fxdata = $state<string[]>([]);
   presets = $state<Presets>({});
   nodes = $state<WledNode[]>([]);
+  peers = $state<Peer[]>([]);
+  favs = $state<string[]>(DEFAULT_FAVS);
   sendError = $state(false);
   base = $state('');
 
@@ -26,6 +53,10 @@ export class Device {
   readonly hasSound = $derived(!!(this.state?.AudioReactive || this.info?.u?.AudioReactive));
   readonly seg = $derived(this.state ? this.state.seg[mainSegIndex(this.state)] : undefined);
   readonly name = $derived(this.info?.name?.trim() || 'WLED');
+  readonly look = $derived(this.state ? lookKey(this.state, this.effects, this.palettes) : '');
+  /** True when this decoration tells the others to follow it (WLED UDP sync). */
+  readonly syncOn = $derived(!!this.state?.udpn?.send);
+  readonly together = $derived(this.syncOn ? 1 + this.peers.filter((p) => p.ok && p.linked).length : 1);
 
   async open(base: string): Promise<void> {
     this.client?.close();
@@ -36,6 +67,8 @@ export class Device {
     this.state = null;
     this.presets = {};
     this.nodes = [];
+    this.peers = [];
+    this.favs = DEFAULT_FAVS;
     try {
       const all = await c.getAll();
       if (this.client !== c) return;
@@ -58,19 +91,20 @@ export class Device {
       .then((d) => this.client === c && (this.fxdata = d))
       .catch((e) => console.warn('fxdata', e));
     this.loadPresets();
-    this.loadNodes();
+    this.loadFavs();
+    this.loadPeers();
   }
 
   private onMessage(c: WledClient, m: WsMessage): void {
     if (this.client !== c) return;
     if (m.info) this.info = m.info;
     if (m.state) {
-      // While a slider is moving, keep the local value so the thumb does not jump back.
+      // While a slider is moving, keep the local values so the thumb does not jump back.
       if (this.state && Date.now() < this.holdUntil) {
         const local = this.state;
         const segs = m.state.seg.map((s) => {
           const l = local.seg.find((x) => x.id === s.id);
-          return l ? { ...s, sx: l.sx } : s;
+          return l ? { ...s, sx: l.sx, ix: l.ix, c1: l.c1, c2: l.c2, c3: l.c3 } : s;
         });
         this.state = { ...m.state, bri: local.bri, on: local.on, seg: segs };
       } else {
@@ -98,17 +132,6 @@ export class Device {
       if (this.client === c) this.presets = p;
     } catch (e) {
       console.warn('presets', e); // a fresh device has no presets.json yet
-    }
-  }
-
-  async loadNodes(): Promise<void> {
-    const c = this.client;
-    if (!c) return;
-    try {
-      const n = await c.getNodes();
-      if (this.client === c) this.nodes = n;
-    } catch (e) {
-      console.warn('nodes', e);
     }
   }
 
@@ -145,10 +168,13 @@ export class Device {
     if (final) this.briThrottled.flush();
   }
 
-  private sxThrottled = throttle((v: number) => void this.send({ seg: { sx: v } }, true), 150);
-  setSpeed(v: number, final = false): void {
-    this.sxThrottled(v);
-    if (final) this.sxThrottled.flush();
+  private segThrottled = Object.fromEntries(
+    SLIDER_KEYS.map((k) => [k, throttle((v: number) => void this.send({ seg: { [k]: v } }, true), 150)]),
+  ) as Record<SliderKey, ReturnType<typeof throttle<[number]>>>;
+  /** Effect slider: speed (sx), intensity (ix) or one of the effect's own sliders (c1–c3). */
+  setSlider(key: SliderKey, v: number, final = false): void {
+    this.segThrottled[key](v);
+    if (final) this.segThrottled[key].flush();
   }
 
   applyScene(scene: SceneDef): void {
@@ -164,9 +190,57 @@ export class Device {
     void this.send({ on: true, seg: { fx, fxdef: true } });
   }
 
+  /** Applies a favourite/list key: p:<preset id> | s:<scene id> | e:<WLED effect name>. */
+  applyKey(key: string): void {
+    const id = key.slice(2);
+    if (key.startsWith('p:')) this.applyPreset(Number(id));
+    else if (key.startsWith('s:')) {
+      const sc = SCENES.find((s) => s.id === id);
+      if (sc) this.applyScene(sc);
+    } else if (key.startsWith('e:')) {
+      const fx = this.effects.indexOf(id);
+      if (fx >= 0) this.setEffect(fx);
+    }
+  }
+
   setColor(rgb: RGB): void {
     const fx = this.seg?.fx ?? 0;
     void this.send(colorPatch(rgb, fx, parseFxData(this.fxdata[fx], fx), this.palettes));
+  }
+
+  /** Second/third effect colour; slot 0 goes through setColor so the colour really becomes visible. */
+  setSlot(slot: number, rgb: RGB): void {
+    if (slot === 0) return this.setColor(rgb);
+    const col: RGB[] = [];
+    col[slot] = rgb;
+    void this.send({ seg: { col: Array.from(col, (c) => c ?? []) } });
+  }
+
+  private whiteThrottled = throttle((t: number) => this.setColor(whiteAt(t)), 150);
+  setWhite(t: number, final = false): void {
+    this.whiteThrottled(t);
+    if (final) this.whiteThrottled.flush();
+  }
+
+  setPalette(pal: number): void {
+    void this.send({ seg: { pal } });
+  }
+
+  setReverse(rev: boolean): void {
+    void this.send({ seg: { rev } });
+  }
+
+  /** Smooth change between looks: WLED transition in 0.1 s units (7 = WLED default). */
+  setSmooth(on: boolean): void {
+    void this.send({ transition: on ? 7 : 0 });
+  }
+
+  /** Back to the scene's own values, or to the effect's defaults when no scene is active. */
+  resetLook(): void {
+    const sc = SCENES.find((s) => `s:${s.id}` === this.look);
+    if (sc) return this.applyScene(sc);
+    const fx = this.seg?.fx ?? 0;
+    void this.send({ seg: { ...fxDefaults(this.fxdata[fx]), rev: false } });
   }
 
   setTimer(minutes: number): void {
@@ -174,18 +248,139 @@ export class Device {
     else void this.send({ nl: { on: false } });
   }
 
-  async savePreset(name: string): Promise<boolean> {
+  async savePreset(name: string): Promise<number> {
     const id = freePresetId(this.presets);
-    if (id < 0 || !name.trim()) return false;
+    if (id < 0 || !name.trim()) return -1;
     await this.send({ psave: id, n: name.trim().slice(0, 32), ib: true, sb: true });
     await new Promise((r) => setTimeout(r, 600)); // WLED writes presets.json asynchronously
     await this.loadPresets();
-    return !!this.presets[String(id)]?.n;
+    return this.presets[String(id)]?.n ? id : -1;
   }
 
   async deletePreset(id: number): Promise<void> {
     await this.send({ pdel: id });
+    if (this.favs.includes(`p:${id}`)) await this.setFavs(this.favs.filter((k) => k !== `p:${id}`));
     await new Promise((r) => setTimeout(r, 600));
     await this.loadPresets();
+  }
+
+  // ── Favourites: a small JSON file on the decoration, so every phone at home sees the same list ──
+
+  async loadFavs(): Promise<void> {
+    const c = this.client;
+    if (!c) return;
+    try {
+      const f = await c.getJson<unknown>(FAV_FILE);
+      if (this.client === c && Array.isArray(f)) this.favs = f.filter((k): k is string => typeof k === 'string').slice(0, 24);
+    } catch {
+      // No file yet (new decoration or after a factory reset): keep the built-in defaults.
+    }
+  }
+
+  private async setFavs(next: string[]): Promise<void> {
+    this.favs = next;
+    try {
+      await this.client?.upload(FAV_FILE, JSON.stringify(next));
+      this.sendError = false;
+    } catch (e) {
+      console.warn('favourites not saved', e);
+      this.sendError = true;
+    }
+  }
+
+  isFav(key: string): boolean {
+    return this.favs.includes(key);
+  }
+
+  toggleFav(key: string): void {
+    void this.setFavs(this.isFav(key) ? this.favs.filter((k) => k !== key) : [...this.favs, key]);
+  }
+
+  // ── Several decorations together (WLED UDP sync + direct commands to the other controllers) ──
+
+  async loadPeers(): Promise<void> {
+    const c = this.client;
+    if (!c) return;
+    let nodes: WledNode[] = [];
+    try {
+      nodes = await c.getNodes();
+    } catch (e) {
+      console.warn('nodes', e);
+    }
+    if (this.client !== c) return;
+    this.nodes = nodes;
+    const own = this.info?.ip;
+    const peers = await Promise.all(
+      nodes
+        .filter((n) => n.ip && n.ip !== own)
+        .map(async (n): Promise<Peer> => {
+          const base = `http://${n.ip}`;
+          const peer: Peer = { ip: n.ip, name: n.name || n.ip, base, ok: false, on: false, linked: false };
+          try {
+            const st = await new WledClient(base, { timeoutMs: 3000 }).getJson<WledState>('/json/state');
+            peer.ok = true;
+            peer.on = !!st.on;
+            peer.linked = !!st.udpn && (st.udpn.rgrp & 1) === 1;
+          } catch {
+            // Listed by WLED but not answering right now: shown as unreachable.
+          }
+          return peer;
+        }),
+    );
+    if (this.client === c) this.peers = peers;
+  }
+
+  private lookPatch(): StatePatch {
+    const s = this.seg;
+    const seg: SegPatch = s ? { fx: s.fx, sx: s.sx, ix: s.ix, pal: s.pal, col: s.col.map((c) => c.slice(0, 3)) } : {};
+    return { on: !!this.state?.on, bri: this.state?.bri ?? 128, seg };
+  }
+
+  /** Sync settings go to the live state and to cfg.json, otherwise they are lost at the next power cut. */
+  private async writeSync(base: string | null, send: boolean, receive: boolean, look?: StatePatch): Promise<void> {
+    const c = base === null ? this.client : new WledClient(base, { timeoutMs: 4000 });
+    if (!c) return;
+    const rgrp = receive ? 1 : 0;
+    const state: StatePatch = { ...(look ?? {}), udpn: { send, sgrp: 1, rgrp } };
+    if (base === null) await this.send(state);
+    else await c.postJson('/json/state', state);
+    await c.postJson('/json/cfg', { if: { sync: { send: { en: send, dir: true, btn: true, grp: 1 }, recv: { grp: rgrp } } } });
+  }
+
+  /** One switch: every reachable decoration follows every other one (or none does). */
+  async setTogether(on: boolean): Promise<void> {
+    try {
+      await this.writeSync(null, on, true);
+      const look = on ? this.lookPatch() : undefined;
+      await Promise.all(
+        this.peers.filter((p) => p.ok && (on || p.linked)).map((p) => this.writeSync(p.base, on, on ? true : p.linked, look)),
+      );
+      this.sendError = false;
+    } catch (e) {
+      console.warn('sync not set', e);
+      this.sendError = true;
+    }
+    await this.loadPeers();
+  }
+
+  async setPeerLinked(peer: Peer, linked: boolean): Promise<void> {
+    try {
+      await this.writeSync(peer.base, linked && this.syncOn, linked, linked && this.syncOn ? this.lookPatch() : undefined);
+      this.sendError = false;
+    } catch (e) {
+      console.warn('peer sync not set', e);
+      this.sendError = true;
+    }
+    await this.loadPeers();
+  }
+
+  async allOff(): Promise<void> {
+    void this.send({ on: false });
+    await Promise.all(
+      this.peers
+        .filter((p) => p.ok)
+        .map((p) => new WledClient(p.base, { timeoutMs: 4000 }).postJson('/json/state', { on: false }).catch((e) => console.warn('off', p.ip, e))),
+    );
+    await this.loadPeers();
   }
 }

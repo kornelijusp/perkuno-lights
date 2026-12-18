@@ -1,18 +1,27 @@
 <script lang="ts">
   import Icon from './components/Icon.svelte';
   import Hero from './components/Hero.svelte';
-  import Scenes from './components/Scenes.svelte';
+  import Favs from './components/Favs.svelte';
   import Colors from './components/Colors.svelte';
-  import Effects from './components/Effects.svelte';
   import Timer from './components/Timer.svelte';
-  import DeviceSheet from './components/DeviceSheet.svelte';
+  import Library from './components/Library.svelte';
+  import Tune from './components/Tune.svelte';
+  import Together from './components/Together.svelte';
   import { Device } from './lib/device.svelte';
   import { normalizeBase } from './lib/wled/client';
   import { currentLook } from './lib/catalog';
   import { lang, t } from './lib/i18n';
 
+  type Tab = 'home' | 'scenes' | 'tune';
+  const TABS: { id: Tab; icon: string; label: string }[] = [
+    { id: 'home', icon: 'home', label: t('home') },
+    { id: 'scenes', icon: 'grid', label: t('scenes') },
+    { id: 'tune', icon: 'sliders', label: t('tune') },
+  ];
+
   const device = new Device();
-  let sheet: ReturnType<typeof DeviceSheet> | undefined = $state();
+  let tab = $state<Tab>('home');
+  let sheet: ReturnType<typeof Together> | undefined = $state();
   let fsFullUi = $state(false); // /wled.htm copy left by tools/install-device.sh (filesystem install)
 
   // #d=192.168.1.20 → control another decoration from this page (WLED answers CORS *).
@@ -35,22 +44,24 @@
   $effect(() => {
     const base = device.base;
     fsFullUi = false;
+    // Answers can arrive out of order when the decoration is switched quickly: keep only the current one.
     fetch(base + '/wled.htm', { method: 'HEAD' })
-      .then((r) => (fsFullUi = r.ok))
-      .catch(() => (fsFullUi = false));
+      .then((r) => device.base === base && (fsFullUi = r.ok))
+      .catch(() => device.base === base && (fsFullUi = false));
   });
 
   // Perkuno firmware keeps the stock WLED UI at /?wled (reported in /json/info → perkuno.full).
   const fullUiHref = $derived(
-    device.info?.perkuno?.full
-      ? device.base + device.info.perkuno.full
-      : fsFullUi
-        ? device.base + '/wled.htm'
-        : null,
+    device.info?.perkuno?.full ? device.base + device.info.perkuno.full : fsFullUi ? device.base + '/wled.htm' : null,
   );
 
   function pick(base: string) {
     location.hash = base ? `d=${base.replace(/^https?:\/\//, '')}` : '';
+  }
+
+  function show(next: Tab) {
+    tab = next;
+    window.scrollTo(0, 0);
   }
 
   const look = $derived(
@@ -59,15 +70,19 @@
       : { name: '', stops: ['#ffb45a', '#ff7a59'], known: false },
   );
   const lookName = $derived(look.known ? look.name : t('custom'));
-  const glow = $derived(look.stops[0]);
 </script>
 
-<div class="app" style="--glow:{glow}">
+<div class="app">
   <header class="top">
     <button class="device-btn" aria-haspopup="dialog" aria-label={t('chooseDevice')} onclick={() => sheet?.open()}>
       <span class="dev-name">{device.status === 'loading' ? t('loading') : device.name}</span>
-      <Icon name="chevron" size={20} />
+      <Icon name="chevron" size={18} />
     </button>
+    {#if device.state && device.peers.length}
+      <button class="together" aria-haspopup="dialog" aria-pressed={device.syncOn} onclick={() => sheet?.open()}>
+        <Icon name="link" size={16} />{device.syncOn ? t('nTogether', { n: device.together }) : t('separate')}
+      </button>
+    {/if}
   </header>
 
   {#if device.status === 'loading' && !device.state}
@@ -77,7 +92,7 @@
     </div>
   {:else if device.status === 'offline' && !device.state}
     <div class="center" role="alert">
-      <span class="big-icon"><Icon name="offline" size={40} /></span>
+      <Icon name="offline" size={36} />
       <p class="title">{t('offline')}</p>
       <p class="hint">{t('offlineHint')}</p>
       <button class="chip primary" onclick={() => device.retry()}><Icon name="refresh" size={18} />{t('retry')}</button>
@@ -89,58 +104,85 @@
     {#if device.sendError}
       <p class="banner err" role="alert">{t('sendFailed')}</p>
     {/if}
-    <main class="stack" class:dim={device.status === 'offline'}>
-      <Hero {device} {lookName} stops={look.stops} />
-      <Scenes {device} />
-      <Colors {device} />
-      <Effects {device} />
-      <Timer {device} />
-      <footer>
-        <a href={device.base + '/settings'}><Icon name="sliders" size={18} />{t('advanced')}</a>
-        {#if fullUiHref}<a href={fullUiHref}><Icon name="list" size={18} />{t('fullWled')}</a>{/if}
-        <span class="ver">WLED {device.info?.ver ?? ''} · UI {__APP_VERSION__}</span>
-      </footer>
+    <main class="stack" class:dim={device.status === 'offline'} data-tab={tab}>
+      {#if tab === 'home'}
+        <Hero {device} {lookName} stops={look.stops} />
+        <Favs {device} onall={() => show('scenes')} />
+        <Colors {device} />
+        <Timer {device} />
+      {:else if tab === 'scenes'}
+        <Library {device} />
+      {:else}
+        <Tune {device} {lookName} />
+        <footer>
+          <a href={device.base + '/settings'}>{t('advanced')}</a>
+          {#if fullUiHref}<a href={fullUiHref}>{t('fullWled')}</a>{/if}
+          <span class="ver">WLED {device.info?.ver ?? ''} · UI {__APP_VERSION__}</span>
+        </footer>
+      {/if}
     </main>
+
+    <nav class="tabs" aria-label="Perkuno Lights">
+      {#each TABS as x (x.id)}
+        <button data-tab={x.id} aria-current={tab === x.id ? 'page' : undefined} onclick={() => show(x.id)}>
+          <Icon name={x.icon} size={22} /><span>{x.label}</span>
+        </button>
+      {/each}
+    </nav>
   {/if}
 </div>
 
-<DeviceSheet bind:this={sheet} {device} onpick={pick} />
+<Together bind:this={sheet} {device} onpick={pick} />
 
 <style>
   .app {
-    max-width: 560px;
+    max-width: 520px;
     margin: 0 auto;
-    padding: max(var(--s3), env(safe-area-inset-top)) var(--s3) max(var(--s6), env(safe-area-inset-bottom));
+    padding: max(var(--s3), env(safe-area-inset-top)) var(--s5) calc(96px + env(safe-area-inset-bottom));
     min-height: 100dvh;
   }
   .top {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: var(--s3);
     min-height: 52px;
-    margin-bottom: var(--s2);
+    margin-bottom: var(--s4);
   }
   .device-btn {
     display: inline-flex;
     align-items: center;
     gap: var(--s1);
     min-height: 44px;
-    padding: 0 var(--s2);
-    margin-left: calc(-1 * var(--s2));
-    border-radius: var(--r-m);
-    font-size: 1.2rem;
-    font-weight: 700;
-    max-width: 100%;
+    font-size: 1rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    min-width: 0;
   }
   .dev-name {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .together {
+    flex: none;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.86rem;
+    color: var(--muted);
+  }
+  .together[aria-pressed='true'] {
+    color: var(--text);
+  }
   .stack {
     display: grid;
-    gap: var(--s3);
+    gap: var(--s6);
     transition: opacity 0.3s;
+  }
+  .stack[data-tab='scenes'] {
+    gap: var(--s4);
   }
   .dim {
     opacity: 0.55;
@@ -153,7 +195,6 @@
     justify-items: center;
     gap: var(--s3);
     text-align: center;
-    padding: var(--s5);
     color: var(--muted);
   }
   .center p {
@@ -161,21 +202,18 @@
   }
   .title {
     color: var(--text);
-    font-size: 1.3rem;
-    font-weight: 700;
+    font-size: 1.6rem;
+    font-weight: 300;
   }
   .hint {
     max-width: 32ch;
   }
-  .big-icon {
-    color: var(--muted);
-  }
   .spinner {
-    width: 36px;
-    height: 36px;
+    width: 32px;
+    height: 32px;
     border-radius: 50%;
-    border: 3px solid var(--border);
-    border-top-color: var(--accent);
+    border: 1.5px solid var(--line);
+    border-top-color: var(--ink);
     animation: spin 0.9s linear infinite;
   }
   @keyframes spin {
@@ -183,42 +221,62 @@
       transform: rotate(360deg);
     }
   }
-  .primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-ink);
-  }
   .banner {
-    margin: 0 0 var(--s3);
-    padding: var(--s2) var(--s3);
-    border-radius: var(--r-m);
-    background: var(--surface-2);
+    margin: 0 0 var(--s4);
+    padding: var(--s3) var(--s4);
+    border-radius: var(--r-s);
+    border: 1px solid var(--line);
     color: var(--muted);
     font-size: 0.9rem;
   }
   .err {
     color: var(--danger);
+    border-color: var(--danger);
   }
   footer {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--s2) var(--s4);
+    gap: 0 var(--s4);
     align-items: center;
-    padding: var(--s3) var(--s1);
-    font-size: 0.9rem;
+    font-size: 0.86rem;
   }
   footer a {
     color: var(--muted);
-    text-decoration: none;
     display: inline-flex;
     align-items: center;
-    gap: var(--s2);
     min-height: 44px;
+    text-underline-offset: 3px;
   }
   .ver {
     margin-left: auto;
     color: var(--muted);
-    font-size: 0.78rem;
-    opacity: 0.8;
+    font-size: 0.76rem;
+  }
+  .tabs {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    justify-content: center;
+    gap: var(--s2);
+    padding: var(--s2) var(--s4) max(var(--s2), env(safe-area-inset-bottom));
+    background: var(--bg);
+    border-top: 1px solid var(--line);
+  }
+  .tabs button {
+    flex: 1;
+    max-width: 150px;
+    min-height: 56px;
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    gap: 2px;
+    font-size: 0.74rem;
+    color: var(--muted);
+  }
+  .tabs [aria-current='page'] {
+    color: var(--text);
+    font-weight: 650;
   }
 </style>

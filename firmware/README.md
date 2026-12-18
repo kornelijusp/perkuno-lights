@@ -17,6 +17,13 @@ filesystem, so the UI survives it.
   `loop()` applies it. The usermod loop runs before `handlePresets()`, so WLED's own boot preset never flashes up.
   An "off" state is remembered as off. Not saved while a playlist runs. WLED's stock `usermod_v2_auto_save` is not used
   because it ignores colour-only changes. Switch off: `POST /json/state {"perkuno":{"remember":false}}` (kept in `cfg.json`).
+- **Default look (fw 0.4.0):** when nothing is remembered and the owner has set no boot preset (new decoration,
+  factory reset), the first `loop()` switches the main segment to *Candle Multi* in warm orange – the same values as
+  the "Candles" scene in the web UI. Built, not yet verified on a real controller.
+- **Update page:** `-D WLED_REPO` points `http://<device>/update` ("Latest version" link) to this repository. Without
+  it WLED records the remote of the directory it is built in, i.e. the WLED submodule (`wled/WLED`). WLED's
+  "Auto update" button still cannot install from here: it downloads through `download.wled.me`, which serves WLED's
+  own releases only. Upload the `.bin` from the release by hand.
 - Defaults after a factory reset come from build flags in `platformio_override.ini`.
 
 ## Layout
@@ -51,7 +58,7 @@ PIO=/path/to/pio firmware/build.sh   # if pio is not on PATH
 ```bash
 # first time, coming from another firmware (e.g. the SMLIGHT factory build): WLED rejects a different
 # release name, so skip the check once; the skipValidation field must come before the file
-curl -F skipValidation=1 -F update=@perkuno-slwf03-fw0.3.0-wled16.0.1-ui0.2.0.bin http://<device>/update
+curl -F skipValidation=1 -F update=@perkuno-slwf03-fw0.4.0-wled16.0.1-ui0.4.0.bin http://<device>/update
 # later updates (same release name)
 curl -F update=@<new>.bin http://<device>/update
 ```

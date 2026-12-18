@@ -21,6 +21,9 @@ export function createWled({ data, name = 'Stiklo blokelis', leds = 60, audio = 
   let state = freshState();
   let presets = freshPresets();
   let nlStart = 0;
+  let cfg = {};
+  const store = {}; // small files written through /upload (demo only; the Node mock keeps its own file map)
+  const merge = (a, b) => { for (const k in b) { if (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k])) a[k] = merge(a[k] && typeof a[k] === 'object' ? a[k] : {}, b[k]); else a[k] = b[k]; } return a; };
   const listeners = new Set();
   const emit = () => listeners.forEach((f) => f());
 
@@ -39,7 +42,7 @@ export function createWled({ data, name = 'Stiklo blokelis', leds = 60, audio = 
       s.fx = p.fx;
       if (p.fxdef) Object.assign(s, { sx: 128, ix: 128, pal: 0 }, fxDefaults(p.fx));
     }
-    for (const k of ['sx', 'ix', 'pal', 'bri', 'on', 'sel', 'n', 'c1', 'c2', 'c3']) if (p[k] !== undefined) s[k] = p[k];
+    for (const k of ['sx', 'ix', 'pal', 'bri', 'on', 'sel', 'n', 'c1', 'c2', 'c3', 'rev']) if (p[k] !== undefined) s[k] = p[k];
     if (Array.isArray(p.col)) p.col.forEach((c, i) => Array.isArray(c) && c.length >= 3 && (s.col[i] = [c[0], c[1], c[2], c[3] ?? 0]));
   }
 
@@ -50,6 +53,7 @@ export function createWled({ data, name = 'Stiklo blokelis', leds = 60, audio = 
     else if (p.on !== undefined) state.on = !!p.on;
     else if (p.bri !== undefined && p.bri > 0) state.on = true;
     if (p.transition !== undefined) state.transition = p.transition;
+    if (p.udpn) { Object.assign(state.udpn, p.udpn); state.udpn.recv = state.udpn.rgrp !== 0; }
     if (p.nl) {
       Object.assign(state.nl, p.nl);
       if (p.nl.on) nlStart = Date.now();
@@ -101,6 +105,9 @@ export function createWled({ data, name = 'Stiklo blokelis', leds = 60, audio = 
     snapshot,
     info,
     presets: () => presets,
+    cfg: () => cfg,
+    applyCfg(p) { merge(cfg, p); },
+    store,
     nodes: () => peers.map((p, i) => (typeof p === 'string'
       ? { name: `Dekoracija ${i + 2}`, type: 32, ip: p, age: 0, vid: 2607070 }
       : { type: 32, age: 0, vid: 2607070, ...p })),
@@ -111,6 +118,8 @@ export function createWled({ data, name = 'Stiklo blokelis', leds = 60, audio = 
     reset() {
       state = freshState();
       presets = freshPresets();
+      cfg = {};
+      for (const k in store) delete store[k];
       emit();
     },
     onChange(fn) {

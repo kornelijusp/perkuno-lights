@@ -1,11 +1,10 @@
 <script lang="ts">
-  import Icon from './Icon.svelte';
   import type { Device } from '../lib/device.svelte';
   import { t, duration } from '../lib/i18n';
 
   let { device }: { device: Device } = $props();
 
-  const OPTIONS = [15, 30, 60, 120, 240];
+  const OPTIONS = [30, 60, 120, 240];
   const nl = $derived(device.state?.nl);
   const active = $derived(!!nl?.on && !!device.state?.on);
 
@@ -25,7 +24,7 @@
 
 <section class="section" aria-labelledby="timer-h">
   <div class="section-head">
-    <h2 id="timer-h"><Icon name="timer" size={18} />{t('timer')}</h2>
+    <h2 id="timer-h">{t('timer')}</h2>
     {#if active}<span class="left" role="status">{t('timerLeft', { t: duration(leftMin) })}</span>{/if}
   </div>
   <div class="list">
@@ -47,10 +46,5 @@
   .left {
     font-size: 0.88rem;
     color: var(--muted);
-    font-weight: 600;
-  }
-  .ghost {
-    background: transparent;
-    color: var(--accent);
   }
 </style>

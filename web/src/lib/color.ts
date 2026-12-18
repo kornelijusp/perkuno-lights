@@ -18,6 +18,15 @@ export const sameColor = (a: RGB | undefined, b: RGB | undefined) =>
 
 export const percent = (bri: number) => Math.max(1, Math.round((bri / 255) * 100));
 
+/** White from warm (0) through neutral (50) to cool (100), mixed for an RGB strip without a white chip. */
+export function whiteAt(t: number): RGB {
+  const stops: RGB[] = [[255, 150, 60], [255, 230, 200], [200, 225, 255]];
+  const x = Math.max(0, Math.min(100, t)) / 50;
+  const i = x >= 1 ? 1 : 0;
+  const f = x - i;
+  return [0, 1, 2].map((k) => Math.round(stops[i][k] + (stops[i + 1][k] - stops[i][k]) * f));
+}
+
 /** Colours a WS2812B (RGB) strip shows well; warm white is mixed because the strip has no white chip. */
 export const SWATCHES: { id: string; rgb: RGB }[] = [
   { id: 'warm', rgb: [255, 150, 60] },

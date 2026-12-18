@@ -13,6 +13,10 @@ export interface Segment {
   sx: number;
   ix: number;
   pal: number;
+  c1?: number;
+  c2?: number;
+  c3?: number;
+  rev?: boolean;
   sel?: boolean;
   n?: string;
   [k: string]: unknown;
@@ -36,6 +40,8 @@ export interface WledState {
   mainseg?: number;
   seg: Segment[];
   AudioReactive?: { on: boolean };
+  /** WLED UDP sync: send = notify other decorations, sgrp/rgrp = send/receive group bitmasks. */
+  udpn?: { send: boolean; recv: boolean; sgrp: number; rgrp: number };
   [k: string]: unknown;
 }
 
@@ -84,6 +90,10 @@ export type SegPatch = {
   sx?: number;
   ix?: number;
   pal?: number;
+  c1?: number;
+  c2?: number;
+  c3?: number;
+  rev?: boolean;
   sel?: boolean;
   n?: string;
 };
@@ -94,6 +104,7 @@ export interface StatePatch {
   transition?: number;
   ps?: number;
   nl?: Partial<Nightlight>;
+  udpn?: Partial<NonNullable<WledState['udpn']>>;
   seg?: SegPatch | SegPatch[];
   psave?: number;
   pdel?: number;

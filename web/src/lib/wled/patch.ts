@@ -64,5 +64,7 @@ export function applyPatch(state: WledState, patch: StatePatch): WledState {
     if (patch.ps === undefined) next.ps = -1;
   }
   if (patch.ps !== undefined) next.ps = patch.ps;
+  if (patch.transition !== undefined) next.transition = patch.transition;
+  if (patch.udpn) next.udpn = { send: false, recv: true, sgrp: 1, rgrp: 1, ...state.udpn, ...patch.udpn };
   return next;
 }

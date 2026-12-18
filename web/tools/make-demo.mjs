@@ -30,6 +30,9 @@ window.fetch = function (input, init) {
   if (!r.dev) return /^https?:/.test(url) && url.indexOf(location.host) < 0 ? Promise.reject(new TypeError('offline')) : realFetch(input, init);
   var d = r.dev, p = r.path;
   if (init && init.method === 'POST' && (p === '/json/state' || p === '/json')) { d.apply(JSON.parse(init.body)); return reply({ success: true }); }
+  if (init && init.method === 'POST' && p === '/json/cfg') { d.applyCfg(JSON.parse(init.body)); return reply({ success: true }); }
+  if (init && init.method === 'POST' && p === '/upload') { var f = init.body.get('data'); return f.text().then(function (t) { d.store['/' + f.name.replace(/^\\//, '')] = t; return new Response('File Uploaded!'); }); }
+  if (d.store[p] !== undefined) return reply(d.store[p]);
   if (init && init.method === 'HEAD') return reply('', p === '/wled.htm' ? 404 : 200);
   if (p === '/json') return reply({ state: d.snapshot(), info: d.info(), effects: data.effects, palettes: data.palettes });
   if (p === '/json/state') return reply(d.snapshot());

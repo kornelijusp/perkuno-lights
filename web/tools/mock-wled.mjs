@@ -92,6 +92,12 @@ const server = http.createServer((req, res) => {
     req.on('end', () => handlePatch(body, res, 'http'));
     return;
   }
+  if (req.method === 'POST' && path === '/json/cfg') {
+    let body = '';
+    req.on('data', (d) => (body += d));
+    req.on('end', () => { try { dev.applyCfg(JSON.parse(body || '{}')); log.push({ t: Date.now(), via: 'cfg', patch: JSON.parse(body || '{}') }); json(res, { success: true }); } catch { json(res, { error: 9 }, 400); } });
+    return;
+  }
   if (req.method === 'POST' && path === '/upload') {
     const chunks = [];
     req.on('data', (d) => chunks.push(d));
@@ -120,6 +126,7 @@ const server = http.createServer((req, res) => {
   if (req.method === 'POST' && path === '/__mock/reset') {
     log.length = 0;
     dev.reset();
+    for (const n of [...files.keys()]) if (n.endsWith('.json')) files.delete(n);
     return json(res, { ok: true });
   }
   switch (path) {
@@ -133,7 +140,8 @@ const server = http.createServer((req, res) => {
     case '/json/fxdata': return json(res, data.fxdata);
     case '/json/nodes': return json(res, { nodes: dev.nodes() });
     case '/presets.json': return json(res, dev.presets());
-    case '/__mock/state': return json(res, { state: dev.snapshot(), presets: dev.presets() });
+    case '/json/cfg': return json(res, dev.cfg());
+    case '/__mock/state': return json(res, { state: dev.snapshot(), presets: dev.presets(), cfg: dev.cfg(), files: Object.fromEntries([...files.entries()].filter(([n]) => n.endsWith('.json')).map(([n, b]) => [n, b.toString()])) });
     case '/__mock/log': return json(res, log);
     case '/settings': return page(res, '<h1>WLED settings (mock)</h1>');
     case '/':
@@ -144,7 +152,7 @@ const server = http.createServer((req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/html', 'Content-Encoding': 'gzip', ...CORS });
       return res.end(BUILTIN_UI);
     default:
-      if (req.method === 'GET' && sendFile(res, path)) return;
+      if ((req.method === 'GET' || req.method === 'HEAD') && sendFile(res, path)) return; // WLED onNotFound serves FS files for any method
       return page(res, 'Not found', 404);
   }
 });
