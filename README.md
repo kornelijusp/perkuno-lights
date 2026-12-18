@@ -7,6 +7,7 @@ A simpler, nicer control page for Perkuno LED decorations, built on stable [WLED
   WebSocket; the built page is a single ~35 KB gzip file.
 - **`firmware/`** – unmodified WLED **v16.0.1** (git submodule) plus the `perkuno_ui` usermod, which serves the UI
   from firmware flash so it **survives a factory reset**. The stock WLED UI stays at `/?wled`, settings at `/settings`.
+  It also **remembers the last state** (on/off, colour, effect, brightness) and restores it after a power cut.
   Details: [`firmware/README.md`](firmware/README.md).
 
 Hardware: SMLIGHT A1-SLWF-03 (ESP32, 16 MB flash, I2S microphone) with BTF-Lighting WS2812B strips.
@@ -30,11 +31,11 @@ That copy is lost on a factory reset.
 
 ## Status
 In development. Tested on a real A1-SLWF-03 (WLED 16.0.1 + `perkuno_ui`): UI, stock UI at `/?wled`, JSON API,
-WebSocket, settings kept across the firmware update.
+WebSocket, settings kept across firmware updates, last state restored after reboots (colour, off state, owner's look).
 
 ## Lietuviškai
 Paprastas ir gražus Perkuno LED dekoracijų valdymo puslapis, veikiantis ant stabilaus WLED. UI įdėtas į firmware,
-todėl išlieka ir po gamyklinio atstatymo. Valdymas tik namų Wi-Fi tinkle. Pilnas WLED – adresu `/?wled`.
+todėl išlieka ir po gamyklinio atstatymo. Dingus elektrai dekoracija grįžta į paskutinę būseną. Valdymas tik namų Wi-Fi tinkle. Pilnas WLED – adresu `/?wled`.
 
 ## License
 [EUPL-1.2](LICENSE), copyright notices in [NOTICE](NOTICE). WLED itself is EUPL-1.2, © Christian Schwinne and individual WLED contributors.

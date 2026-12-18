@@ -2,7 +2,7 @@
 # Build the Perkuno WLED firmware for SLWF-03 with the web UI embedded.
 #   firmware/build.sh            build web UI, then firmware
 #   firmware/build.sh --no-web   reuse web/dist/index.htm.gz
-# Output: firmware/out/perkuno-slwf03-wled<ver>-ui<ver>.bin (+ .sha256)
+# Output: firmware/out/perkuno-slwf03-fw<ver>-wled<ver>-ui<ver>.bin (+ .sha256)
 set -euo pipefail
 
 FW="$(cd "$(dirname "$0")" && pwd)"
@@ -28,8 +28,9 @@ sed "s|@FIRMWARE_DIR@|$FW|g" "$FW/platformio_override.ini" > "$FW/wled/platformi
 (cd "$FW/wled" && "$PIO" run -e "$ENV_NAME")
 
 UI_VER="$(sed -n 's/^#define PERKUNO_UI_VERSION "\(.*\)"$/\1/p' "$FW/usermods/perkuno_ui/perkuno_ui_data.h")"
+FW_VER="$(sed -n 's/^#define PERKUNO_FW_VERSION "\(.*\)"$/\1/p' "$FW/usermods/perkuno_ui/perkuno_ui.cpp")"
 mkdir -p "$FW/out"
-OUT="$FW/out/perkuno-slwf03-wled${WLED_TAG#v}-ui${UI_VER}.bin"
+OUT="$FW/out/perkuno-slwf03-fw${FW_VER}-wled${WLED_TAG#v}-ui${UI_VER}.bin"
 cp "$FW/wled/.pio/build/$ENV_NAME/firmware.bin" "$OUT"
 (cd "$FW/out" && sha256sum "$(basename "$OUT")" > "$(basename "$OUT").sha256")
 echo "OK $OUT ($(stat -c %s "$OUT") B)"

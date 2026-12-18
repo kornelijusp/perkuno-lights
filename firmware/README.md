@@ -11,7 +11,12 @@ filesystem, so the UI survives it.
   handler, so our `/` handler wins without touching WLED core files.
 - A filter lets these requests fall through to WLED's own `/` handler: `/?wled` (stock WLED UI for service),
   the first-run Wi-Fi welcome page, and the AP-mode captive portal.
-- `/json/info` gets `"perkuno": {"ui": "<version>", "full": "/?wled"}`; the UI uses it for its "full WLED" link.
+- `/json/info` gets `"perkuno": {"ui", "fw", "full": "/?wled", "remember", "saves"}`; the UI uses `full` for its "full WLED" link.
+- **Last-state memory (fw 0.3.0):** any state change (on/off, brightness, colours, effect, palette, speed, intensity)
+  schedules a full `savePreset()` into hidden preset 250 after 10 s without further changes; after a power cut the first
+  `loop()` applies it. The usermod loop runs before `handlePresets()`, so WLED's own boot preset never flashes up.
+  An "off" state is remembered as off. Not saved while a playlist runs. WLED's stock `usermod_v2_auto_save` is not used
+  because it ignores colour-only changes. Switch off: `POST /json/state {"perkuno":{"remember":false}}` (kept in `cfg.json`).
 - Defaults after a factory reset come from build flags in `platformio_override.ini`.
 
 ## Layout
@@ -20,7 +25,7 @@ filesystem, so the UI survives it.
 - `platformio_override.ini` – env `perkuno_slwf03`, based on WLED's `esp32dev_16M` (16 MB flash,
   partition table `tools/WLED_ESP32_16MB_9MB_FS.csv`, the same layout as the SMLIGHT A1-SLWF-03).
 - `tools/gen_ui_header.py` – `web/dist/index.htm.gz` → PROGMEM array (version, sha256, ETag).
-- `build.sh` – web UI build → header → `pio run -e perkuno_slwf03` → `out/perkuno-slwf03-wled<ver>-ui<ver>.bin` + `.sha256`.
+- `build.sh` – web UI build → header → `pio run -e perkuno_slwf03` → `out/perkuno-slwf03-fw<ver>-wled<ver>-ui<ver>.bin` + `.sha256`.
 
 ## Defaults after a factory reset (A1-SLWF-03)
 | Setting | Value |
@@ -30,6 +35,7 @@ filesystem, so the UI survives it.
 | Button / IR | GPIO26 push (active high) / GPIO4, type 8 |
 | Microphone (audioreactive) | I2S SD 32, WS 15, SCK 14 |
 | Name / AP | `Aurora` / `Perkuno-XXXXXX` (last MAC digits) |
+| Last-state memory | on, 10 s quiet time, preset 250 (`PERKUNO_REMEMBER_*` build flags) |
 | Release name | `PERKUNO_SLWF03` |
 
 ## Build
@@ -45,7 +51,7 @@ PIO=/path/to/pio firmware/build.sh   # if pio is not on PATH
 ```bash
 # first time, coming from another firmware (e.g. the SMLIGHT factory build): WLED rejects a different
 # release name, so skip the check once; the skipValidation field must come before the file
-curl -F skipValidation=1 -F update=@perkuno-slwf03-wled16.0.1-ui0.2.0.bin http://<device>/update
+curl -F skipValidation=1 -F update=@perkuno-slwf03-fw0.3.0-wled16.0.1-ui0.2.0.bin http://<device>/update
 # later updates (same release name)
 curl -F update=@<new>.bin http://<device>/update
 ```
