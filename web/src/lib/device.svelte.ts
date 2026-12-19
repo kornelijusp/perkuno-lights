@@ -53,7 +53,7 @@ export class Device {
   readonly hasSound = $derived(!!(this.state?.AudioReactive || this.info?.u?.AudioReactive));
   readonly seg = $derived(this.state ? this.state.seg[mainSegIndex(this.state)] : undefined);
   readonly name = $derived(this.info?.name?.trim() || 'WLED');
-  readonly look = $derived(this.state ? lookKey(this.state, this.effects, this.palettes) : '');
+  readonly look = $derived(this.state ? lookKey(this.state, this.effects, this.palettes, this.presets) : '');
   /** True when this decoration tells the others to follow it (WLED UDP sync). */
   readonly syncOn = $derived(!!this.state?.udpn?.send);
   readonly together = $derived(this.syncOn ? 1 + this.peers.filter((p) => p.ok && p.linked).length : 1);

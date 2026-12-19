@@ -273,8 +273,9 @@ export function sliderLabel(label: string, lang: 'lt' | 'en'): string {
 }
 
 /** Key of what the decoration shows now, shared by favourites and lists: p:<preset id> | s:<scene id> | e:<WLED effect name>. */
-export function lookKey(state: WledState, effectNames: string[], palettes: string[]): string {
-  if (state.ps > 0) return `p:${state.ps}`;
+export function lookKey(state: WledState, effectNames: string[], palettes: string[], presets: Presets = {}): string {
+  // Only the owner's own scenes count: after a power cut WLED reports the hidden "last state" preset as active.
+  if (state.ps > 0 && presetList(presets).some((p) => p.id === state.ps)) return `p:${state.ps}`;
   const sc = activeSceneId(state, effectNames, palettes);
   if (sc) return `s:${sc}`;
   const seg = state.seg[mainSegIndex(state)];

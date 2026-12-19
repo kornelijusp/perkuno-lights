@@ -82,8 +82,13 @@ describe('palettes and labels', () => {
 });
 
 describe('lookKey and favourites', () => {
-  it('preset wins over scene', () => {
-    expect(lookKey(state({ fx: fx('Candle Multi') }, { ps: 3 }), data.effects, data.palettes)).toBe('p:3');
+  it('own preset wins over scene', () => {
+    expect(lookKey(state({ fx: fx('Candle Multi') }, { ps: 3 }), data.effects, data.palettes, { '3': { n: 'Vakaras' } })).toBe('p:3');
+  });
+  it('the hidden last-state preset (after a power cut) does not hide the scene', () => {
+    const presets = { '250': { n: '~ 12-19 11:34:02 ~' }, '3': { n: 'Vakaras' } };
+    expect(lookKey(state({ fx: fx('Candle Multi') }, { ps: 250 }), data.effects, data.palettes, presets)).toBe('s:candles');
+    expect(lookKey(state({ fx: fx('Breathe') }, { ps: 9 }), data.effects, data.palettes, presets)).toBe('e:Breathe');
   });
   it('recognises the Candles scene and a plain effect', () => {
     expect(lookKey(state({ fx: fx('Candle Multi') }), data.effects, data.palettes)).toBe('s:candles');

@@ -23,7 +23,7 @@
 #ifndef PERKUNO_FW_SUFFIX
 #define PERKUNO_FW_SUFFIX ""            // e.g. "-rc1" for a build that is only used to test the update path
 #endif
-#define PERKUNO_FW_VERSION "0.5.0" PERKUNO_FW_SUFFIX
+#define PERKUNO_FW_VERSION "0.5.1" PERKUNO_FW_SUFFIX
 
 #ifndef PERKUNO_REMEMBER_DEFAULT
 #define PERKUNO_REMEMBER_DEFAULT true   // remember the last state unless switched off in cfg.json
