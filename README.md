@@ -58,7 +58,7 @@ While the switch is off the decoration contacts nothing on the internet.
 - To end access: **Unlink all phones** at home (the decoration takes a new key), **Unlink this phone** on the phone,
   or a factory reset. Switching the feature off disconnects the decoration.
 - The relay's source is not part of this repository yet. Without it the firmware can be built with another host:
-  `-D PERKUNO_RELAY_HOST=\\"your.host\\"`, or without the feature by removing `-D PERKUNO_REMOTE`.
+  `-D PERKUNO_RELAY_HOST=\"your.host\"`, or without the feature by removing `-D PERKUNO_REMOTE`.
 
 ## Updates
 From firmware 0.5.0 on: *Tune* → **Check for updates** → **Update**. The phone downloads the firmware from the
