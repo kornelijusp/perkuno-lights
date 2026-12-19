@@ -19,11 +19,15 @@ filesystem, so the UI survives it.
   because it ignores colour-only changes. Switch off: `POST /json/state {"perkuno":{"remember":false}}` (kept in `cfg.json`).
 - **Default look (fw 0.4.0):** when nothing is remembered and the owner has set no boot preset (new decoration,
   factory reset), the first `loop()` switches the main segment to *Candle Multi* in warm orange – the same values as
-  the "Candles" scene in the web UI. Built, not yet verified on a real controller.
+  the "Candles" scene in the web UI. Not yet verified with a real factory reset.
 - **Update page:** `-D WLED_REPO` points `http://<device>/update` ("Latest version" link) to this repository. Without
   it WLED records the remote of the directory it is built in, i.e. the WLED submodule (`wled/WLED`). WLED's
   "Auto update" button still cannot install from here: it downloads through `download.wled.me`, which serves WLED's
-  own releases only. Upload the `.bin` from the release by hand.
+  own releases only. Use the Update button of the Perkuno UI instead (fw 0.5.0+): the browser reads
+  `<release name>.json` from the repository's `ota` branch, verifies the binary's size and SHA-256 and posts it to
+  `/update`. Publish with `scripts/publish-ota.sh` – only a build that has run on a real controller.
+- `PERKUNO_FW_SUFFIX=-rc1 firmware/build.sh` builds the same code as version `x.y.z-rc1`; flashing it first lets the
+  final `x.y.z` be installed through the UI, which tests the update path on real hardware.
 - Defaults after a factory reset come from build flags in `platformio_override.ini`.
 
 ## Layout
@@ -58,7 +62,7 @@ PIO=/path/to/pio firmware/build.sh   # if pio is not on PATH
 ```bash
 # first time, coming from another firmware (e.g. the SMLIGHT factory build): WLED rejects a different
 # release name, so skip the check once; the skipValidation field must come before the file
-curl -F skipValidation=1 -F update=@perkuno-slwf03-fw0.4.0-wled16.0.1-ui0.4.0.bin http://<device>/update
+curl -F skipValidation=1 -F update=@perkuno-slwf03-fw0.5.1-wled16.0.1-ui0.5.1.bin http://<device>/update
 # later updates (same release name)
 curl -F update=@<new>.bin http://<device>/update
 ```
