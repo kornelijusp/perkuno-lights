@@ -1,5 +1,9 @@
 {
   "name": "perkuno_ui",
-  "build": { "libArchive": false },
-  "dependencies": {}
+  "build": {
+    "libArchive": false
+  },
+  "dependencies": {
+    "mobizt/ESP_SSLClient": "3.1.4"
+  }
 }

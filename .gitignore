@@ -8,3 +8,6 @@ web/e2e-result.json
 .DS_Store
 firmware/out/
 firmware/usermods/perkuno_ui/perkuno_ui_data.h
+relay/node_modules/
+relay/*.db
+relay/data/

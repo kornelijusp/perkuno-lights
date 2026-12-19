@@ -9,6 +9,8 @@
   import Tune from './components/Tune.svelte';
   import Together from './components/Together.svelte';
   import UpdateDialog from './components/UpdateDialog.svelte';
+  import Remote from './components/Remote.svelte';
+  import { RemoteClient, RemoteSession, isRemotePage, pairCodeFromHash, remoteUpload } from './lib/remote';
   import { Updater } from './lib/updater.svelte';
   import { Device } from './lib/device.svelte';
   import { normalizeBase } from './lib/wled/client';
@@ -22,10 +24,15 @@
     { id: 'tune', icon: 'sliders', label: t('tune') },
   ];
 
-  const device = new Device();
+  // Served by the relay (away from home): same page, requests go through the relay with this phone's token.
+  const session = isRemotePage() ? new RemoteSession() : null;
+  type Link = 'none' | 'claiming' | 'ready' | 'code' | 'full' | 'failed';
+  let link = $state<Link>(session?.token ? 'ready' : 'none');
+
+  const device = session ? new Device(() => new RemoteClient(session)) : new Device();
   let tab = $state<Tab>('home');
   let sheet: ReturnType<typeof Together> | undefined = $state();
-  const updater = new Updater(device);
+  const updater = session ? new Updater(device, { fetch: session.fetch, upload: remoteUpload(session) }) : new Updater(device);
   let updDialog: ReturnType<typeof UpdateDialog> | undefined = $state();
   let fsFullUi = $state(false); // /wled.htm copy left by tools/install-device.sh (filesystem install)
 
@@ -33,6 +40,31 @@
   const baseFromHash = () => normalizeBase(new URLSearchParams(location.hash.slice(1)).get('d') ?? '');
 
   $effect(() => {
+    if (!session) return;
+    session.onAuthLost = () => {
+      session.forget();
+      device.close();
+      link = 'none';
+    };
+    const claim = () => {
+      const code = pairCodeFromHash(location.hash);
+      if (!code) return;
+      history.replaceState(null, '', location.pathname + location.search); // single use: keep it out of the address bar and history
+      const had = !!session.token; // an already linked phone that opens an old link simply stays linked
+      link = 'claiming';
+      void session.claim(code, navigator.platform || '').then((res) => (link = res === 'ok' || had ? 'ready' : res));
+    };
+    claim();
+    window.addEventListener('hashchange', claim); // the link opened in a tab that already shows this page
+    return () => window.removeEventListener('hashchange', claim);
+  });
+
+  $effect(() => {
+    if (session) {
+      if (link !== 'ready') return;
+      void device.open('/api/d');
+      return () => device.close();
+    }
     const go = () => void device.open(baseFromHash());
     go();
     window.addEventListener('hashchange', go);
@@ -49,6 +81,7 @@
   $effect(() => {
     const base = device.base;
     fsFullUi = false;
+    if (session) return; // WLED's own pages are not served through the relay
     // Answers can arrive out of order when the decoration is switched quickly: keep only the current one.
     fetch(base + '/wled.htm', { method: 'HEAD' })
       .then((r) => device.base === base && (fsFullUi = r.ok))
@@ -77,6 +110,13 @@
     location.hash = base ? `d=${base.replace(/^https?:\/\//, '')}` : '';
   }
 
+  async function forgetPhone() {
+    if (!session || !confirm(t('rForgetAsk'))) return;
+    await session.unlinkThisPhone();
+    device.close();
+    link = 'none';
+  }
+
   function show(next: Tab) {
     tab = next;
     window.scrollTo(0, 0);
@@ -92,10 +132,15 @@
 
 <div class="app">
   <header class="top">
-    <button class="device-btn" aria-haspopup="dialog" aria-label={t('chooseDevice')} onclick={() => sheet?.open()}>
-      <span class="dev-name">{device.status === 'loading' ? t('loading') : device.name}</span>
-      <Icon name="chevron" size={18} />
-    </button>
+    {#if session}
+      <span class="device-btn"><span class="dev-name">{link !== 'ready' ? 'Perkuno Lights' : device.status === 'loading' ? t('loading') : device.name}</span></span>
+      <span class="away"><Icon name="link" size={14} />{t('rBadge')}</span>
+    {:else}
+      <button class="device-btn" aria-haspopup="dialog" aria-label={t('chooseDevice')} onclick={() => sheet?.open()}>
+        <span class="dev-name">{device.status === 'loading' ? t('loading') : device.name}</span>
+        <Icon name="chevron" size={18} />
+      </button>
+    {/if}
     {#if device.state && device.peers.length}
       <button class="together" aria-haspopup="dialog" aria-pressed={device.syncOn} onclick={() => sheet?.open()}>
         <Icon name="link" size={16} />{device.syncOn ? t('nTogether', { n: device.together }) : t('separate')}
@@ -103,7 +148,20 @@
     {/if}
   </header>
 
-  {#if device.status === 'loading' && !device.state}
+  {#if session && link !== 'ready'}
+    {#if link === 'claiming'}
+      <div class="center" role="status" aria-live="polite" data-link="claiming">
+        <span class="spinner" aria-hidden="true"></span>
+        <p>{t('rClaiming')}</p>
+      </div>
+    {:else}
+      <div class="center" role={link === 'none' ? undefined : 'alert'} data-link={link}>
+        <Icon name="link" size={36} />
+        <p class="title">{link === 'code' ? t('rBadCode') : t('rNoneTitle')}</p>
+        <p class="hint">{link === 'code' ? t('rBadCodeHint') : link === 'full' ? t('rFull') : link === 'failed' ? t('rClaimFailed') : t('rNoneHint')}</p>
+      </div>
+    {/if}
+  {:else if device.status === 'loading' && !device.state}
     <div class="center" role="status" aria-live="polite">
       <span class="spinner" aria-hidden="true"></span>
       <p>{t('loading')}</p>
@@ -112,7 +170,7 @@
     <div class="center" role="alert">
       <Icon name="offline" size={36} />
       <p class="title">{t('offline')}</p>
-      <p class="hint">{t('offlineHint')}</p>
+      <p class="hint">{session ? t('rOfflineHint') : t('offlineHint')}</p>
       <button class="chip primary" onclick={() => device.retry()}><Icon name="refresh" size={18} />{t('retry')}</button>
     </div>
   {:else if device.state}
@@ -154,9 +212,14 @@
             {/if}
           </div>
         {/if}
+        {#if !session}<Remote {device} />{/if}
         <footer>
-          <a href={device.base + '/settings'}>{t('advanced')}</a>
-          {#if fullUiHref}<a href={fullUiHref}>{t('fullWled')}</a>{/if}
+          {#if session}
+            <button class="linkish" data-act="forget" onclick={forgetPhone}>{t('rForget')}</button>
+          {:else}
+            <a href={device.base + '/settings'}>{t('advanced')}</a>
+            {#if fullUiHref}<a href={fullUiHref}>{t('fullWled')}</a>{/if}
+          {/if}
           <span class="ver">WLED {device.info?.ver ?? ''} · UI {__APP_VERSION__}</span>
         </footer>
       {/if}
@@ -314,6 +377,20 @@
     gap: 0 var(--s4);
     align-items: center;
     font-size: 0.86rem;
+  }
+  .away {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s1);
+    color: var(--muted);
+    font-size: 0.82rem;
+  }
+  .linkish {
+    color: var(--muted);
+    min-height: 44px;
+    font-size: 0.86rem;
+    text-decoration: underline;
+    text-underline-offset: 3px;
   }
   footer a {
     color: var(--muted);

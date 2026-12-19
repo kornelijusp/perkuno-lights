@@ -56,10 +56,21 @@ export interface WledInfo {
   wifi?: { signal?: number; rssi?: number };
   u?: Record<string, unknown>;
   /** Added by the Perkuno firmware usermod (perkuno_ui): built-in UI version and the stock WLED UI path. */
-  perkuno?: { ui?: string; fw?: string; full?: string };
+  perkuno?: { ui?: string; fw?: string; full?: string; remote?: RemoteInfo };
   /** WLED release name of the build (board variant), e.g. PERKUNO_SLWF03. */
   release?: string;
   [k: string]: unknown;
+}
+
+/** Control from outside the home (fw 0.6.0+). `link`, `code` and `ttl` are only reported on the home network. */
+export interface RemoteInfo {
+  on: boolean;
+  /** Connected to the relay. */
+  conn: boolean;
+  phones: number;
+  link?: string;
+  code?: string;
+  ttl?: number;
 }
 
 export interface WledNode {

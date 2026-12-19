@@ -6,7 +6,8 @@
 import http from 'node:http';
 import { readFileSync, existsSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
-import { WebSocketServer } from 'ws';
+import { WebSocketServer, WebSocket } from 'ws';
+import { createHash, randomBytes } from 'node:crypto';
 import { createWled } from './wled-core.mjs';
 
 const arg = (k, d) => {
@@ -27,6 +28,11 @@ const PERKUNO0 = arg('perkuno', '');
 let perkunoVer = PERKUNO0;
 let rebootUntil = 0;
 const ota = new Map(); // test files served under /__ota/ (manifest + firmware), set through POST /__mock/ota
+// Remote control imitation (firmware perkuno_remote.cpp): --relay ws://127.0.0.1:8910/dev --relay-link http://127.0.0.1:8910/
+const RELAY = arg('relay', '');
+const RELAY_LINK = arg('relay-link', '');
+const remote = { on: false, conn: false, phones: 0, code: '', until: 0, key: randomBytes(32).toString('base64url'), ws: null, timer: null, ota: null };
+const remoteInfo = (away) => ({ on: remote.on, conn: remote.conn, phones: remote.phones, ...(away ? {} : { link: RELAY_LINK, ...(remote.code && Date.now() < remote.until ? { code: remote.code, ttl: Math.round((remote.until - Date.now()) / 1000) } : {}) }) });
 
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': '*', 'Access-Control-Allow-Headers': '*' };
 const json = (res, obj, code = 200) => {
@@ -44,7 +50,7 @@ const files = new Map();
 if (SERVE && existsSync(SERVE)) files.set(SERVE.endsWith('.gz') ? '/index.htm.gz' : '/index.htm', readFileSync(SERVE));
 if (flag('fullui')) files.set('/wled.htm.gz', BUILTIN_UI);
 const fsUsedKb = () => 12 + Math.ceil([...files.values()].reduce((a, b) => a + b.length, 0) / 1024);
-const info = () => dev.info({ ...(perkunoVer ? { release: 'PERKUNO_SLWF03', repo: 'kornelijusp/perkuno-lights', perkuno: { ui: perkunoVer, fw: perkunoVer, full: '/?wled', remember: true, saves: 0 } } : {}), ws: wss.clients.size, fs: { u: fsUsedKb(), t: 983, pmt: 0 }, uptime: Math.round(process.uptime()) });
+const info = (away = false) => dev.info({ ...(perkunoVer ? { release: 'PERKUNO_SLWF03', repo: 'kornelijusp/perkuno-lights', perkuno: { ui: perkunoVer, fw: perkunoVer, full: '/?wled', remember: true, saves: 0, ...(RELAY ? { remote: remoteInfo(away) } : {}) } } : {}), ws: wss.clients.size, fs: { u: fsUsedKb(), t: 983, pmt: 0 }, uptime: Math.round(process.uptime()) });
 
 function sendFile(res, path) {
   const gzPath = files.has(path) ? null : path + '.gz';
@@ -72,7 +78,99 @@ function parseMultipart(buf, ctype) {
 const broadcast = () => {
   const msg = JSON.stringify({ state: dev.snapshot(), info: info() });
   for (const c of wss.clients) if (c.readyState === 1) c.send(msg);
+  relaySend({ t: 'state', b: { state: dev.snapshot(), info: info(true) } });
 };
+
+function relaySend(o) {
+  if (remote.ws?.readyState === 1 && (remote.conn || o.t === 'hello')) remote.ws.send(JSON.stringify(o));
+}
+
+function relayStop() {
+  clearTimeout(remote.timer);
+  const ws = remote.ws;
+  remote.ws = null;
+  remote.conn = false;
+  remote.code = '';
+  ws?.close();
+}
+
+function relayStart() {
+  if (!RELAY || !remote.on || remote.ws) return;
+  const ws = new WebSocket(RELAY);
+  remote.ws = ws;
+  ws.on('open', () => relaySend({ t: 'hello', key: remote.key, name: NAME, fw: perkunoVer }));
+  ws.on('error', () => {});
+  ws.on('close', () => {
+    if (remote.ws !== ws) return;
+    remote.ws = null;
+    remote.conn = false;
+    remote.code = '';
+    remote.ota = null;
+    if (remote.on) remote.timer = setTimeout(relayStart, 500);
+  });
+  ws.on('message', (raw, isBinary) => {
+    if (isBinary) return relayOtaChunk(raw);
+    const m = JSON.parse(raw.toString());
+    const res = (s, b = null) => relaySend({ t: 'res', i: m.i, s, b });
+    if (m.t === 'ok') { remote.conn = true; remote.phones = m.phones; return broadcast(); }
+    if (m.t === 'phones') { remote.phones = m.n; return; }
+    if (m.t === 'revoked') { remote.phones = 0; return; }
+    if (m.t === 'pair') { remote.code = m.code; remote.until = Date.now() + m.ttl * 1000; return; }
+    if (m.t === 'ws') { if (!(m.b?.v === true && Object.keys(m.b).length === 1)) handlePatch(JSON.stringify(m.b), null, 'relay'); return; }
+    if (m.t !== 'req') return;
+    if (m.m === 'GET') {
+      switch (m.p) {
+        case '/json': return res(200, { state: dev.snapshot(), info: info(true), effects: data.effects, palettes: data.palettes });
+        case '/json/si': return res(200, { state: dev.snapshot(), info: info(true) });
+        case '/json/state': return res(200, dev.snapshot());
+        case '/json/info': return res(200, info(true));
+        case '/json/eff': return res(200, data.effects);
+        case '/json/pal': return res(200, data.palettes);
+        case '/json/fxdata': return res(200, data.fxdata);
+        case '/json/cfg': return res(200, dev.cfg());
+        case '/presets.json': return res(200, dev.presets());
+        case '/fav.json': return files.has('/fav.json') ? res(200, JSON.parse(files.get('/fav.json').toString())) : res(404);
+      }
+      return res(404);
+    }
+    if (m.p === '/json' || m.p === '/json/state') { handlePatch(JSON.stringify(m.b ?? {}), null, 'relay'); return res(200, { success: true }); }
+    if (m.p === '/json/cfg') { const b = structuredClone(m.b ?? {}); delete b.um?.Perkuno?.remote; dev.applyCfg(b); log.push({ t: Date.now(), via: 'relay-cfg', patch: b }); return res(200, { success: true }); }
+    if (m.p === '/fav.json') { if (!Array.isArray(m.b)) return res(400); files.set('/fav.json', Buffer.from(JSON.stringify(m.b))); log.push({ t: Date.now(), via: 'relay-fav', patch: m.b }); return res(200, { success: true }); }
+    if (m.p === '/update') { remote.ota = { i: m.i, size: m.size, sha: m.sha256, parts: [], got: 0 }; return; }
+    res(403);
+  });
+}
+
+function relayOtaChunk(buf) {
+  const o = remote.ota;
+  if (!o) return;
+  o.parts.push(buf);
+  o.got += buf.length;
+  if (o.got < o.size) return;
+  remote.ota = null;
+  const fw = Buffer.concat(o.parts);
+  const ver = /perkuno-fw:([\w.-]+);/.exec(fw.subarray(0, 200).toString('latin1'));
+  const ok = fw[0] === 0xe9 && createHash('sha256').update(fw).digest('hex') === o.sha && !!ver;
+  log.push({ t: Date.now(), via: 'relay-update', patch: { size: fw.length, ver: ver ? ver[1] : null, ok } });
+  relaySend({ t: 'res', i: o.i, s: ok ? 200 : 500, b: ok ? { success: true } : { error: 'checksum' } });
+  if (ok) setTimeout(() => { perkunoVer = ver[1]; rebootUntil = Date.now() + 1500; for (const c of wss.clients) c.terminate(); relayStop(); remote.timer = setTimeout(relayStart, 1500); }, 300);
+}
+
+// Home-only switches; a request that came through the relay cannot use them (as in the firmware).
+function remoteSwitches(p, via) {
+  const c = p.perkuno;
+  delete p.perkuno;
+  if (!c || !RELAY || via === 'relay') return;
+  if (typeof c.remote === 'boolean' && c.remote !== remote.on) { remote.on = c.remote; if (remote.on) relayStart(); else relayStop(); }
+  if (c.pair && remote.on) relaySend({ t: 'pair' });
+  if (c.unlink) {
+    relaySend({ t: 'revoke' });
+    remote.phones = 0;
+    remote.code = '';
+    remote.key = randomBytes(32).toString('base64url');
+    setTimeout(() => { relayStop(); relayStart(); }, 50);
+  }
+}
 dev.onChange(() => setTimeout(broadcast, 20));
 
 function handlePatch(body, res, via) {
@@ -83,7 +181,8 @@ function handlePatch(body, res, via) {
     if (res) json(res, { error: 9 }, 400);
     return;
   }
-  log.push({ t: Date.now(), via, patch: p });
+  log.push({ t: Date.now(), via, patch: structuredClone(p) });
+  remoteSwitches(p, via);
   dev.apply(p);
   if (res) json(res, p.v ? dev.snapshot() : { success: true });
 }
@@ -165,6 +264,9 @@ const server = http.createServer((req, res) => {
     perkunoVer = PERKUNO0;
     ota.clear();
     dev.reset();
+    remote.on = false;
+    remote.phones = 0;
+    relayStop();
     for (const n of [...files.keys()]) if (n.endsWith('.json')) files.delete(n);
     return json(res, { ok: true });
   }
@@ -180,7 +282,7 @@ const server = http.createServer((req, res) => {
     case '/json/nodes': return json(res, { nodes: dev.nodes() });
     case '/presets.json': return json(res, dev.presets());
     case '/json/cfg': return json(res, dev.cfg());
-    case '/__mock/state': return json(res, { perkuno: perkunoVer, log, state: dev.snapshot(), presets: dev.presets(), cfg: dev.cfg(), files: Object.fromEntries([...files.entries()].filter(([n]) => n.endsWith('.json')).map(([n, b]) => [n, b.toString()])) });
+    case '/__mock/state': return json(res, { perkuno: perkunoVer, remote: { on: remote.on, conn: remote.conn, phones: remote.phones }, log, state: dev.snapshot(), presets: dev.presets(), cfg: dev.cfg(), files: Object.fromEntries([...files.entries()].filter(([n]) => n.endsWith('.json')).map(([n, b]) => [n, b.toString()])) });
     case '/__mock/log': return json(res, log);
     case '/settings': return page(res, '<h1>WLED settings (mock)</h1>');
     case '/':

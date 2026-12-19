@@ -172,6 +172,8 @@ export interface InstallOptions {
   onStep?: (s: Step) => void;
   /** How long to wait for the decoration to come back with the new version. */
   rebootTimeoutMs?: number;
+  /** Replaces the multipart POST to /update (control through the relay). */
+  upload?: (bytes: Uint8Array, sha256: string) => Promise<Response>;
   pollMs?: number;
 }
 
@@ -205,7 +207,7 @@ export async function installUpdate(deviceBase: string, otaUrl: string, m: Manif
   let ok = false;
   let detail = '';
   try {
-    const r = await f(deviceBase + '/update', { method: 'POST', body: fd });
+    const r = opts.upload ? await opts.upload(bytes, m.sha256) : await f(deviceBase + '/update', { method: 'POST', body: fd });
     ok = r.ok;
     if (!ok) detail = `HTTP ${r.status}`;
   } catch (e) {

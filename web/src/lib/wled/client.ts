@@ -13,7 +13,7 @@ type WsLike = {
   send(data: string): void;
   close(): void;
   onopen: ((ev: unknown) => void) | null;
-  onclose: ((ev: unknown) => void) | null;
+  onclose: ((ev: { code?: number }) => void) | null;
   onerror: ((ev: unknown) => void) | null;
   onmessage: ((ev: { data: unknown }) => void) | null;
 };
@@ -39,7 +39,16 @@ export class WledClient {
 
   constructor(
     readonly base: string,
-    private opts: { fetch?: FetchLike; WebSocket?: WsCtor; timeoutMs?: number; location?: { protocol: string; host: string } } = {},
+    private opts: {
+      fetch?: FetchLike;
+      WebSocket?: WsCtor;
+      timeoutMs?: number;
+      location?: { protocol: string; host: string };
+      /** Relay transport: where the socket lives, what to send first, and what to do when it is closed with a code. */
+      wsUrl?: (loc: { protocol: string; host: string }) => string;
+      wsHello?: () => string;
+      onWsClose?: (code: number) => void;
+    } = {},
   ) {}
 
   private get f(): FetchLike {
@@ -118,10 +127,11 @@ export class WledClient {
     const open = () => {
       if (this.stopped) return;
       onStatus('connecting');
-      const ws = new Ctor(wsUrl(this.base, loc));
+      const ws = new Ctor(this.opts.wsUrl ? this.opts.wsUrl(loc) : wsUrl(this.base, loc));
       this.ws = ws;
       ws.onopen = () => {
         this.retry = 0;
+        if (this.opts.wsHello) ws.send(this.opts.wsHello());
         onStatus('open');
       };
       ws.onmessage = (e) => {
@@ -134,9 +144,11 @@ export class WledClient {
         }
         onMessage(msg);
       };
-      ws.onclose = () => {
+      ws.onclose = (ev) => {
         if (this.ws === ws) this.ws = null;
         if (this.stopped) return;
+        this.opts.onWsClose?.(ev?.code ?? 0);
+        if (this.stopped) return; // the handler closed this client (phone unlinked)
         onStatus('closed');
         const delay = Math.min(15000, 1000 * 2 ** this.retry++);
         this.timer = setTimeout(open, delay);

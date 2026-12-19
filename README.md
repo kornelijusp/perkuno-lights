@@ -40,18 +40,38 @@ Since 0.5.1 also verified on the controller: the redesigned UI, favourites store
 parameters and two firmware updates made from the web UI itself. Not yet verified on hardware: the Candles default
 after a factory reset and sync between two real decorations (only one exists so far).
 
+Since 0.6.1 verified on the controller: control away from home (pairing, control, live state, firmware update
+through the relay). Not yet verified: long runs (days) with the connection on.
+
+## Control away from home (firmware 0.6.1+, optional)
+Off by default. When the owner switches it on (*Tune* → **Control away from home**), the decoration opens one outgoing
+encrypted connection (TLS, certificate and host name verified) to the relay `lights.perkuno.eu`, run by Perkuno.
+While the switch is off the decoration contacts nothing on the internet.
+
+- Pairing needs no account: at home press **Link a phone** and open the link (or scan the QR code with another phone).
+  The code works once and is valid for 10 minutes. Do not share the link.
+- A linked phone can do what the page does at home, settings and firmware update included. Linking a phone, unlinking
+  all phones and the switch itself work only on the home network.
+- The relay stores the SHA-256 of each phone token and, per decoration, an id derived from its random key, its name and
+  firmware version. Commands and state pass through it and are not stored. The decoration's key never leaves the
+  decoration except over that connection, and it is not readable from the home network.
+- To end access: **Unlink all phones** at home (the decoration takes a new key), **Unlink this phone** on the phone,
+  or a factory reset. Switching the feature off disconnects the decoration.
+- The relay's source is not part of this repository yet. Without it the firmware can be built with another host:
+  `-D PERKUNO_RELAY_HOST=\\"your.host\\"`, or without the feature by removing `-D PERKUNO_REMOTE`.
+
 ## Updates
 From firmware 0.5.0 on: *Tune* → **Check for updates** → **Update**. The phone downloads the firmware from the
 [`ota` branch](https://github.com/kornelijusp/perkuno-lights/tree/ota), checks its size and SHA-256, uploads it to
 the decoration's `/update` endpoint and waits for the new version (about 25 s; scenes and settings are kept).
-The decoration itself never goes online; the page looks for a new version at most once a day.
+The decoration does not fetch updates itself; the page looks for a new version at most once a day.
 
 Older versions, or by hand: download the `.bin` from the releases and upload it at `http://<device>/update`.
 WLED's own "Auto update" button on that page does not work for this repository (it downloads through a WLED-only proxy).
 
 ## Lietuviškai
 Paprastas ir gražus Perkuno LED dekoracijų valdymo puslapis, veikiantis ant stabilaus WLED. UI įdėtas į firmware,
-todėl išlieka ir po gamyklinio atstatymo. Dingus elektrai dekoracija grįžta į paskutinę būseną. Valdymas tik namų Wi-Fi tinkle. Pilnas WLED – adresu `/?wled`.
+todėl išlieka ir po gamyklinio atstatymo. Dingus elektrai dekoracija grįžta į paskutinę būseną. Valdymas namų Wi-Fi tinkle; nuo 0.6.1 pasirinktinai ir ne namuose („Derinimas“ → „Valdymas ne namuose“, numatyta išjungta, susiejimas be paskyros – nuoroda arba QR). Pilnas WLED – adresu `/?wled`.
 
 ## License
 [EUPL-1.2](LICENSE), copyright notices in [NOTICE](NOTICE). WLED itself is EUPL-1.2, © Christian Schwinne and individual WLED contributors.

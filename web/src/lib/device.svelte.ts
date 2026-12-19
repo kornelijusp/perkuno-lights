@@ -50,6 +50,8 @@ export class Device {
   private client: WledClient | null = null;
   private holdUntil = 0;
 
+  constructor(private makeClient: (base: string) => WledClient = (base) => new WledClient(base)) {}
+
   readonly hasSound = $derived(!!(this.state?.AudioReactive || this.info?.u?.AudioReactive));
   readonly seg = $derived(this.state ? this.state.seg[mainSegIndex(this.state)] : undefined);
   readonly name = $derived(this.info?.name?.trim() || 'WLED');
@@ -60,7 +62,7 @@ export class Device {
 
   async open(base: string): Promise<void> {
     this.client?.close();
-    const c = new WledClient(base);
+    const c = this.makeClient(base);
     this.client = c;
     this.base = base;
     this.status = 'loading';
@@ -144,6 +146,56 @@ export class Device {
 
   retry(): void {
     void this.open(this.base);
+  }
+
+  // ── Control from outside the home (fw 0.6.0+): these three switches work on the home network only ──
+
+  async refreshInfo(): Promise<void> {
+    const c = this.client;
+    if (!c) return;
+    try {
+      const info = await c.getJson<WledInfo>('/json/info');
+      if (this.client === c) this.info = info;
+    } catch (e) {
+      console.warn('info', e);
+    }
+  }
+
+  private async remoteCmd(cmd: { remote?: boolean; pair?: boolean; unlink?: boolean }): Promise<boolean> {
+    const c = this.client;
+    if (!c) return false;
+    try {
+      await c.postJson('/json/state', { perkuno: cmd });
+      this.sendError = false;
+      return true;
+    } catch (e) {
+      console.warn('remote', e);
+      this.sendError = true;
+      return false;
+    } finally {
+      await this.refreshInfo();
+    }
+  }
+
+  setRemote(on: boolean): Promise<boolean> {
+    return this.remoteCmd({ remote: on });
+  }
+
+  /** Asks for a one-time pairing code and waits until the decoration has received it from the relay. */
+  async requestPair(timeoutMs = 15000, pollMs = 1000): Promise<string | null> {
+    if (!(await this.remoteCmd({ pair: true }))) return null;
+    const until = Date.now() + timeoutMs;
+    for (;;) {
+      const code = this.info?.perkuno?.remote?.code;
+      if (code) return code;
+      if (Date.now() >= until) return null;
+      await new Promise((r) => setTimeout(r, pollMs));
+      await this.refreshInfo();
+    }
+  }
+
+  unlinkAll(): Promise<boolean> {
+    return this.remoteCmd({ unlink: true });
   }
 
   close(): void {

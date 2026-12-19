@@ -1,5 +1,5 @@
 import type { Device } from './device.svelte';
-import { UpdateError, checkUpdate, installUpdate, otaBase, type Manifest, type Step, type UpdateErrorCode } from './update';
+import { UpdateError, checkUpdate, installUpdate, otaBase, type InstallOptions, type Manifest, type Step, type UpdateErrorCode } from './update';
 
 const LAST_CHECK_KEY = 'perkuno.otaCheck';
 const DAY_MS = 24 * 3600 * 1000;
@@ -13,7 +13,10 @@ export class Updater {
   error = $state<UpdateErrorCode | null>(null);
   readonly busy = $derived(this.step !== null && this.step !== 'done');
 
-  constructor(private device: Device) {}
+  constructor(
+    private device: Device,
+    private via: Pick<InstallOptions, 'fetch' | 'upload'> = {},
+  ) {}
 
   /** Only decorations running the Perkuno firmware can be updated from here. */
   get supported(): boolean {
@@ -67,7 +70,7 @@ export class Updater {
     const m2 = this.manifest ?? m;
     this.error = null;
     try {
-      await installUpdate(this.device.base, otaBase(this.storage()), m2, { onStep: (s) => (this.step = s) });
+      await installUpdate(this.device.base, otaBase(this.storage()), m2, { ...this.via, onStep: (s) => (this.step = s) });
       return true;
     } catch (e) {
       console.warn('update', e);

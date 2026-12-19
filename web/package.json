@@ -2,7 +2,7 @@
   "name": "led-valdymas-web",
   "private": true,
   "license": "EUPL-1.2",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "type": "module",
   "description": "Paprastas WLED valdymo UI dekoracijoms (veikia pačiame valdiklyje)",
   "scripts": {
@@ -16,6 +16,7 @@
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tsconfig/svelte": "^5.0.9",
     "@types/node": "^24.19.5",
+    "qrcode-generator": "^2.0.4",
     "svelte": "^5.61.1",
     "svelte-check": "^4.8.1",
     "typescript": "^6.0.0",
