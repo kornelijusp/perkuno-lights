@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Icon from './components/Icon.svelte';
   import Hero from './components/Hero.svelte';
   import Favs from './components/Favs.svelte';
@@ -7,6 +8,8 @@
   import Library from './components/Library.svelte';
   import Tune from './components/Tune.svelte';
   import Together from './components/Together.svelte';
+  import UpdateDialog from './components/UpdateDialog.svelte';
+  import { Updater } from './lib/updater.svelte';
   import { Device } from './lib/device.svelte';
   import { normalizeBase } from './lib/wled/client';
   import { currentLook } from './lib/catalog';
@@ -22,6 +25,8 @@
   const device = new Device();
   let tab = $state<Tab>('home');
   let sheet: ReturnType<typeof Together> | undefined = $state();
+  const updater = new Updater(device);
+  let updDialog: ReturnType<typeof UpdateDialog> | undefined = $state();
   let fsFullUi = $state(false); // /wled.htm copy left by tools/install-device.sh (filesystem install)
 
   // #d=192.168.1.20 → control another decoration from this page (WLED answers CORS *).
@@ -48,6 +53,19 @@
     fetch(base + '/wled.htm', { method: 'HEAD' })
       .then((r) => device.base === base && (fsFullUi = r.ok))
       .catch(() => device.base === base && (fsFullUi = false));
+  });
+
+  // Look for a newer firmware once the decoration is known (at most once a day, silent without internet).
+  // Derived values, so the check below reruns only when the decoration changes, not on every state message.
+  const mac = $derived(device.info?.mac);
+  const ready = $derived(device.status === 'ready');
+  $effect(() => {
+    const known = !!mac && ready;
+    untrack(() => {
+      if (updater.busy) return; // never disturb a running update
+      updater.reset();
+      if (known) void updater.auto();
+    });
   });
 
   // Perkuno firmware keeps the stock WLED UI at /?wled (reported in /json/info → perkuno.full).
@@ -106,6 +124,11 @@
     {/if}
     <main class="stack" class:dim={device.status === 'offline'} data-tab={tab}>
       {#if tab === 'home'}
+        {#if updater.manifest}
+          <button class="upd-banner" data-act="update" onclick={() => updDialog?.open()}>
+            <Icon name="refresh" size={18} /><span>{t('updAvailable', { v: updater.manifest.fw })}</span><span class="go">{t('updShow')}</span>
+          </button>
+        {/if}
         <Hero {device} {lookName} stops={look.stops} />
         <Favs {device} onall={() => show('scenes')} />
         <Colors {device} />
@@ -114,6 +137,23 @@
         <Library {device} />
       {:else}
         <Tune {device} {lookName} />
+        {#if updater.supported}
+          <div class="upd-row">
+            <span class="nm">{t('upd')} {device.info?.perkuno?.fw}
+              <small data-upd="status" role="status">
+                {#if updater.check === 'checking'}{t('updChecking')}
+                {:else if updater.check === 'latest'}{t('updLatest')}
+                {:else if updater.check === 'failed'}{t('updFailed')}
+                {:else if updater.manifest}{t('updAvailable', { v: updater.manifest.fw })}{/if}
+              </small>
+            </span>
+            {#if updater.manifest}
+              <button class="chip primary" data-act="update" onclick={() => updDialog?.open()}>{t('updShow')}</button>
+            {:else}
+              <button class="chip" data-act="check" disabled={updater.check === 'checking'} onclick={() => updater.run()}>{t('updCheck')}</button>
+            {/if}
+          </div>
+        {/if}
         <footer>
           <a href={device.base + '/settings'}>{t('advanced')}</a>
           {#if fullUiHref}<a href={fullUiHref}>{t('fullWled')}</a>{/if}
@@ -133,6 +173,7 @@
 </div>
 
 <Together bind:this={sheet} {device} onpick={pick} />
+<UpdateDialog bind:this={updDialog} {updater} current={device.info?.perkuno?.fw ?? ''} />
 
 <style>
   .app {
@@ -232,6 +273,40 @@
   .err {
     color: var(--danger);
     border-color: var(--danger);
+  }
+  .upd-banner {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    min-height: 52px;
+    padding: 0 var(--s4);
+    border: 1px solid var(--ink);
+    border-radius: var(--r-m);
+    text-align: left;
+    font-size: 0.92rem;
+  }
+  .upd-banner .go {
+    margin-left: auto;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .upd-row {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    padding-top: var(--s4);
+    border-top: 1px solid var(--line);
+  }
+  .upd-row .nm {
+    flex: 1;
+    min-width: 0;
+    font-size: 0.92rem;
+  }
+  .upd-row small {
+    display: block;
+    color: var(--muted);
+    font-size: 0.82rem;
+    min-height: 1.2em;
   }
   footer {
     display: flex;

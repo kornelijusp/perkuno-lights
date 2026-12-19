@@ -87,9 +87,16 @@ export class Device {
       (m) => this.onMessage(c, m),
       (s) => this.onConn(c, s),
     );
-    c.getFxData()
-      .then((d) => this.client === c && (this.fxdata = d))
-      .catch((e) => console.warn('fxdata', e));
+    // A busy controller occasionally returns a cut-off list; without it the tuning screen would guess the controls.
+    const loadFx = (left: number): void => {
+      c.getFxData()
+        .then((d) => this.client === c && (this.fxdata = d))
+        .catch((e) => {
+          console.warn('fxdata', e);
+          if (left > 0 && this.client === c) setTimeout(() => loadFx(left - 1), 1500);
+        });
+    };
+    loadFx(2);
     this.loadPresets();
     this.loadFavs();
     this.loadPeers();

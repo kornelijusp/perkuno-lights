@@ -21,6 +21,12 @@ const PEERS = (arg('peer', '') || '').split(',').filter(Boolean);
 const data = JSON.parse(readFileSync(new URL('./wled-16.0.1.json', import.meta.url), 'utf8'));
 const dev = createWled({ data, name: NAME, leds: Number(arg('leds', 60)), audio: !flag('no-audio'), peers: PEERS, ip: `127.0.0.1:${PORT}` });
 const log = [];
+// Perkuno firmware imitation: --perkuno <version> adds info.perkuno/release and accepts POST /update.
+// A fake firmware image carries the marker "perkuno-fw:<ver>;" so the mock knows which version it "boots".
+const PERKUNO0 = arg('perkuno', '');
+let perkunoVer = PERKUNO0;
+let rebootUntil = 0;
+const ota = new Map(); // test files served under /__ota/ (manifest + firmware), set through POST /__mock/ota
 
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': '*', 'Access-Control-Allow-Headers': '*' };
 const json = (res, obj, code = 200) => {
@@ -38,7 +44,7 @@ const files = new Map();
 if (SERVE && existsSync(SERVE)) files.set(SERVE.endsWith('.gz') ? '/index.htm.gz' : '/index.htm', readFileSync(SERVE));
 if (flag('fullui')) files.set('/wled.htm.gz', BUILTIN_UI);
 const fsUsedKb = () => 12 + Math.ceil([...files.values()].reduce((a, b) => a + b.length, 0) / 1024);
-const info = () => dev.info({ ws: wss.clients.size, fs: { u: fsUsedKb(), t: 983, pmt: 0 }, uptime: Math.round(process.uptime()) });
+const info = () => dev.info({ ...(perkunoVer ? { release: 'PERKUNO_SLWF03', repo: 'kornelijusp/perkuno-lights', perkuno: { ui: perkunoVer, fw: perkunoVer, full: '/?wled', remember: true, saves: 0 } } : {}), ws: wss.clients.size, fs: { u: fsUsedKb(), t: 983, pmt: 0 }, uptime: Math.round(process.uptime()) });
 
 function sendFile(res, path) {
   const gzPath = files.has(path) ? null : path + '.gz';
@@ -98,6 +104,37 @@ const server = http.createServer((req, res) => {
     req.on('end', () => { try { dev.applyCfg(JSON.parse(body || '{}')); log.push({ t: Date.now(), via: 'cfg', patch: JSON.parse(body || '{}') }); json(res, { success: true }); } catch { json(res, { error: 9 }, 400); } });
     return;
   }
+  if (Date.now() < rebootUntil) return req.destroy(); // "restarting": connections are dropped
+  if (req.method === 'POST' && path === '/update') {
+    const chunks = [];
+    req.on('data', (d) => chunks.push(d));
+    req.on('end', () => {
+      const part = parseMultipart(Buffer.concat(chunks), req.headers['content-type']);
+      const ver = part && /perkuno-fw:([\w.-]+);/.exec(part.data.subarray(0, 200).toString('latin1'));
+      log.push({ t: Date.now(), via: 'update', patch: { size: part ? part.data.length : 0, ver: ver ? ver[1] : null } });
+      if (!perkunoVer || !part || part.data[0] !== 0xe9 || !ver) return page(res, 'Update failed!', 500);
+      page(res, 'Update successful! Rebooting...');
+      setTimeout(() => { perkunoVer = ver[1]; rebootUntil = Date.now() + 1500; for (const c of wss.clients) c.terminate(); }, 300);
+    });
+    return;
+  }
+  if (req.method === 'POST' && path === '/__mock/ota') {
+    let body = '';
+    req.on('data', (d) => (body += d));
+    req.on('end', () => {
+      const o = JSON.parse(body || '{}');
+      ota.clear();
+      for (const [name, b64] of Object.entries(o.files || {})) ota.set(name, Buffer.from(b64, 'base64'));
+      json(res, { ok: true, files: [...ota.keys()] });
+    });
+    return;
+  }
+  if (path.startsWith('/__ota/')) {
+    const b = ota.get(path.slice(7));
+    if (!b) return page(res, 'Not found', 404);
+    res.writeHead(200, { 'Content-Type': path.endsWith('.json') ? 'application/json' : 'application/octet-stream', 'Cache-Control': 'no-store', ...CORS });
+    return res.end(b);
+  }
   if (req.method === 'POST' && path === '/upload') {
     const chunks = [];
     req.on('data', (d) => chunks.push(d));
@@ -125,6 +162,8 @@ const server = http.createServer((req, res) => {
   }
   if (req.method === 'POST' && path === '/__mock/reset') {
     log.length = 0;
+    perkunoVer = PERKUNO0;
+    ota.clear();
     dev.reset();
     for (const n of [...files.keys()]) if (n.endsWith('.json')) files.delete(n);
     return json(res, { ok: true });
@@ -141,7 +180,7 @@ const server = http.createServer((req, res) => {
     case '/json/nodes': return json(res, { nodes: dev.nodes() });
     case '/presets.json': return json(res, dev.presets());
     case '/json/cfg': return json(res, dev.cfg());
-    case '/__mock/state': return json(res, { state: dev.snapshot(), presets: dev.presets(), cfg: dev.cfg(), files: Object.fromEntries([...files.entries()].filter(([n]) => n.endsWith('.json')).map(([n, b]) => [n, b.toString()])) });
+    case '/__mock/state': return json(res, { perkuno: perkunoVer, log, state: dev.snapshot(), presets: dev.presets(), cfg: dev.cfg(), files: Object.fromEntries([...files.entries()].filter(([n]) => n.endsWith('.json')).map(([n, b]) => [n, b.toString()])) });
     case '/__mock/log': return json(res, log);
     case '/settings': return page(res, '<h1>WLED settings (mock)</h1>');
     case '/':

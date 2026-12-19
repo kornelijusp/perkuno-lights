@@ -25,10 +25,13 @@ echo "WLED $WLED_TAG @ $(git -C "$FW/wled" rev-parse --short HEAD)"
 python3 "$FW/tools/gen_ui_header.py" "$ROOT/web/dist/index.htm.gz" "$FW/usermods/perkuno_ui/perkuno_ui_data.h"
 sed "s|@FIRMWARE_DIR@|$FW|g" "$FW/platformio_override.ini" > "$FW/wled/platformio_override.ini"
 
+# PERKUNO_FW_SUFFIX=-rc1 firmware/build.sh  → version "x.y.z-rc1" (same code; used to test the in-UI update path)
+SUFFIX="${PERKUNO_FW_SUFFIX:-}"
+if [[ -n "$SUFFIX" ]]; then export PLATFORMIO_BUILD_FLAGS="-D PERKUNO_FW_SUFFIX=\\\"$SUFFIX\\\""; fi
 (cd "$FW/wled" && "$PIO" run -e "$ENV_NAME")
 
 UI_VER="$(sed -n 's/^#define PERKUNO_UI_VERSION "\(.*\)"$/\1/p' "$FW/usermods/perkuno_ui/perkuno_ui_data.h")"
-FW_VER="$(sed -n 's/^#define PERKUNO_FW_VERSION "\(.*\)"$/\1/p' "$FW/usermods/perkuno_ui/perkuno_ui.cpp")"
+FW_VER="$(sed -n 's/^#define PERKUNO_FW_VERSION "\([^"]*\)".*$/\1/p' "$FW/usermods/perkuno_ui/perkuno_ui.cpp")$SUFFIX"
 mkdir -p "$FW/out"
 OUT="$FW/out/perkuno-slwf03-fw${FW_VER}-wled${WLED_TAG#v}-ui${UI_VER}.bin"
 cp "$FW/wled/.pio/build/$ENV_NAME/firmware.bin" "$OUT"
