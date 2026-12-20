@@ -17,6 +17,8 @@ export interface Manifest {
   wled: string;
   /** WLED release name the binary is built for; must equal the decoration's `info.release`. */
   release: string;
+  /** Product model (fw 0.8.0+): the build carries the LED layout of this model only. */
+  model?: string;
   file: string;
   size: number;
   sha256: string;
@@ -76,6 +78,8 @@ export function isManifest(m: unknown): m is Manifest {
 export function isNewer(m: Manifest, info: WledInfo): boolean {
   const p = info.perkuno;
   if (!p?.fw || m.release !== info.release) return false;
+  // a decoration with a model takes only its own model's builds; one without (fw < 0.8.0) any build of its board
+  if (p.model?.code && m.model !== p.model.code) return false;
   const fw = compareVersions(m.fw, p.fw);
   return fw > 0 || (fw === 0 && compareVersions(m.ui, p.ui) > 0);
 }
@@ -90,12 +94,18 @@ export function otaBase(storage?: Pick<Storage, 'getItem'>): string {
   return o && /^https?:\/\//.test(o) ? o.replace(/\/*$/, '/') : OTA_BASE;
 }
 
+/** Update channel: the model (fw 0.8.0+), otherwise the board's WLED release name. */
+export function channelName(info: WledInfo): string {
+  const code = info.perkuno?.model?.code;
+  return code && /^[A-Z0-9-]{2,16}$/.test(code) ? code : String(info.release);
+}
+
 /** Reads the manifest for this decoration's board. Returns null when there is nothing newer. */
 export async function checkUpdate(info: WledInfo, base: string, f: FetchLike = fetch): Promise<Manifest | null> {
   if (!info.perkuno?.fw || typeof info.release !== 'string') return null; // not a Perkuno firmware
   let r: Response;
   try {
-    r = await f(`${base}${info.release}.json`, { cache: 'no-store' });
+    r = await f(`${base}${channelName(info)}.json`, { cache: 'no-store' });
   } catch (e) {
     throw new UpdateError('offline', String(e));
   }

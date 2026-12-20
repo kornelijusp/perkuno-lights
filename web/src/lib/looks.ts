@@ -9,6 +9,9 @@ export interface LookItem {
   stops: string[];
   note?: 'playlist' | 'music';
   presetId?: number;
+  /** Ready scenes: the library group, and whether its holiday/season is today. */
+  group?: string;
+  today?: boolean;
 }
 
 export function sceneItems(effectNames: string[], withSound: boolean, lang: 'lt' | 'en', date = new Date()): LookItem[] {
@@ -21,6 +24,8 @@ export function sceneItems(effectNames: string[], withSound: boolean, lang: 'lt'
     icon: s.icon,
     stops: s.preview,
     note: s.sound ? 'music' : undefined,
+    group: s.group ?? 'cozy',
+    today: inSeason(s, date),
   }));
 }
 

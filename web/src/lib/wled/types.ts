@@ -56,7 +56,7 @@ export interface WledInfo {
   wifi?: { signal?: number; rssi?: number };
   u?: Record<string, unknown>;
   /** Added by the Perkuno firmware usermod (perkuno_ui): built-in UI version and the stock WLED UI path. */
-  perkuno?: { stored?: number; ui?: string; fw?: string; full?: string; remote?: RemoteInfo; lock?: { on: boolean; peers?: number; sync?: boolean } };
+  perkuno?: { stored?: number; ui?: string; fw?: string; model?: { code: string; name: string; ok?: boolean; why?: string }; full?: string; remote?: RemoteInfo; lock?: { on: boolean; peers?: number; sync?: boolean } };
   /** WLED release name of the build (board variant), e.g. PERKUNO_SLWF03. */
   release?: string;
   [k: string]: unknown;

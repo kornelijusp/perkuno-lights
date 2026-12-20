@@ -73,6 +73,7 @@
   <div class="top">
     <button class="icon-btn" data-act="se-cancel" aria-label={t('cancel')} onclick={cancel}><Icon name="close" size={22} /></button>
     <h3 id="se-h">{editing !== null ? t('seEdit') : t('seNew')}</h3>
+    {#if editing !== null}<button class="icon-btn del" data-act="se-delete-top" aria-label={t('delete')} onclick={remove}><Icon name="trash" size={22} /></button>{/if}
     <button class="chip primary" data-act="se-save" disabled={saving || !name.trim() || (editing === null && !canNew)} onclick={() => save()}>{t('save')}</button>
   </div>
 
@@ -137,6 +138,9 @@
     gap: var(--s3);
     padding: max(var(--s3), var(--sa-top)) var(--s4) var(--s3);
     border-bottom: 1px solid var(--line);
+  }
+  .del {
+    color: var(--danger);
   }
   h3 {
     flex: 1;

@@ -29,6 +29,7 @@ let perkunoVer = PERKUNO0;
 let rebootUntil = 0;
 const ota = new Map(); // test files served under /__ota/ (manifest + firmware), set through POST /__mock/ota
 // Remote control imitation (firmware perkuno_remote.cpp): --relay ws://127.0.0.1:8910/dev --relay-link http://127.0.0.1:8910/
+const MODEL = arg('model', ''); // e.g. AUR-Q4: info.perkuno.model, LED settings form refused
 const RELAY = arg('relay', '');
 const RELAY_LINK = arg('relay-link', '');
 const remote = { on: false, conn: false, phones: 0, code: '', until: 0, key: randomBytes(32).toString('base64url'), ws: null, timer: null, ota: null };
@@ -64,7 +65,7 @@ if (SERVE && existsSync(SERVE)) files.set(SERVE.endsWith('.gz') ? '/index.htm.gz
 if (flag('fullui')) files.set('/wled.htm.gz', BUILTIN_UI);
 const fsUsedKb = () => 12 + Math.ceil([...files.values()].reduce((a, b) => a + b.length, 0) / 1024);
 let stored = 0;
-const info = (away = false) => dev.info({ ...(perkunoVer ? { release: 'PERKUNO_SLWF03', repo: 'kornelijusp/perkuno-lights', perkuno: { ui: perkunoVer, fw: perkunoVer, full: '/?wled', remember: true, saves: 0, stored, ...(RELAY ? { remote: remoteInfo(away), lock: lockInfo() } : {}) } } : {}), ws: wss.clients.size, fs: { u: fsUsedKb(), t: 983, pmt: 0 }, uptime: Math.round(process.uptime()) });
+const info = (away = false) => dev.info({ ...(perkunoVer ? { release: 'PERKUNO_SLWF03', repo: 'kornelijusp/perkuno-lights', perkuno: { ui: perkunoVer, fw: perkunoVer, full: '/?wled', remember: true, saves: 0, stored, ...(MODEL ? { model: { code: MODEL, name: 'Aurora Quad', ok: true } } : {}), ...(RELAY ? { remote: remoteInfo(away), lock: lockInfo() } : {}) } } : {}), ws: wss.clients.size, fs: { u: fsUsedKb(), t: 983, pmt: 0 }, uptime: Math.round(process.uptime()) });
 
 function sendFile(res, path) {
   const gzPath = files.has(path) ? null : path + '.gz';
@@ -264,6 +265,7 @@ const server = http.createServer((req, res) => {
     req.on('end', () => handlePatch(body, res, 'http'));
     return;
   }
+  if (MODEL && req.method === 'POST' && path === '/settings/leds') { res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end(`LED nustatymai priklauso modeliui ${MODEL}`); }
   if (req.method === 'POST' && path === '/json/cfg') {
     let body = '';
     req.on('data', (d) => (body += d));

@@ -13,6 +13,7 @@ import {
   resolveEffects,
   scenePatch,
   inSeason,
+  SCENE_GROUPS,
 } from './catalog';
 import { sceneItems } from './looks';
 import { applyPatch } from './wled/patch';
@@ -169,12 +170,27 @@ describe('holiday and season scenes', () => {
   });
   it("today's holiday comes first, everyday scenes before other holidays", () => {
     const names = wled.effects;
-    const dec = sceneItems(names, false, 'lt', new Date(2026, 11, 28)).map((i) => i.key);
-    expect(dec[0]).toBe('s:newyear');
-    expect(dec[1]).toBe('s:candles');
+    const items = sceneItems(names, false, 'lt', new Date(2026, 11, 28));
+    const dec = items.map((i) => i.key);
+    const todays = items.filter((i) => i.today).map((i) => i.key);
+    expect(todays).toEqual(expect.arrayContaining(['s:newyear', 's:garland', 's:winter']));
+    expect(todays).not.toContain('s:easter');
+    expect(dec.slice(0, todays.length)).toEqual(todays);
+    expect(dec[todays.length]).toBe('s:candles');
     expect(dec.indexOf('s:easter')).toBeGreaterThan(dec.indexOf('s:fire'));
     const feb = sceneItems(names, false, 'lt', new Date(2027, 1, 16)).map((i) => i.key);
     expect(feb[0]).toBe('s:lithuania');
+  });
+  it('the library: 50+ scenes, every one in a known group, unique ids, real effects and palettes', () => {
+    expect(SCENES.length).toBeGreaterThanOrEqual(50);
+    expect(new Set(SCENES.map((s) => s.id)).size).toBe(SCENES.length);
+    const groups = new Set(SCENE_GROUPS.map((g) => g.id));
+    for (const s of SCENES) {
+      expect(groups.has(s.group!), s.id).toBe(true);
+      expect(wled.effects, s.id).toContain(s.fx);
+      if (s.pal) expect(wled.palettes, s.id).toContain(s.pal);
+    }
+    for (const g of SCENE_GROUPS) expect(SCENES.some((s) => s.group === g.id), g.id).toBe(true);
   });
   it('the Lithuanian flag scene is recognised as active, and a different colour is not', () => {
     const lt = SCENES.find((s) => s.id === 'lithuania')!;

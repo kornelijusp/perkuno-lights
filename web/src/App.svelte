@@ -278,7 +278,7 @@
         {#if device.info?.perkuno?.stored !== undefined}<Schedule {device} />{/if}
         {#if updater.supported}
           <div class="upd-row">
-            <span class="nm">{t('upd')} {device.info?.perkuno?.fw}
+            <span class="nm">{#if device.info?.perkuno?.model}<b class="model" data-model={device.info.perkuno.model.code}>{device.info.perkuno.model.name} · {device.info.perkuno.model.code}</b>{/if}{t('upd')} {device.info?.perkuno?.fw}
               <small data-upd="status" role="status">
                 {#if updater.check === 'checking'}{t('updChecking')}
                 {:else if updater.check === 'latest'}{t('updLatest')}
@@ -517,6 +517,10 @@
   }
   .tabs [aria-current='page'] {
     color: var(--text);
+    font-weight: 650;
+  }
+  .model {
+    display: block;
     font-weight: 650;
   }
 </style>

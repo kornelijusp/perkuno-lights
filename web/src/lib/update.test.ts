@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
-import { OTA_BASE, UpdateError, checkUpdate, compareVersions, installUpdate, isManifest, isNewer, otaBase, sha256Hex, type Manifest, type Step } from './update';
+import { OTA_BASE, UpdateError, channelName, checkUpdate, compareVersions, installUpdate, isManifest, isNewer, otaBase, sha256Hex, type Manifest, type Step } from './update';
 import type { WledInfo } from './wled/types';
 
 const info = (fw = '0.4.0', ui = '0.4.0', release = 'PERKUNO_SLWF03'): WledInfo =>
@@ -161,3 +161,29 @@ describe('installUpdate', () => {
     expect(e.code).toBe('timeout');
   });
 });
+
+describe('product model (fw 0.8.0+)', () => {
+  const withModel = (code = 'AUR-Q4'): WledInfo => ({ ...info('0.8.0', '0.13.3'), perkuno: { fw: '0.8.0', ui: '0.13.3', full: '/?wled', model: { code, name: 'Aurora Quad', ok: true } } }) as WledInfo;
+  it('the channel is the model; without a model the board release name', () => {
+    expect(channelName(withModel())).toBe('AUR-Q4');
+    expect(channelName(info())).toBe('PERKUNO_SLWF03');
+    expect(channelName(withModel('../x'))).toBe('PERKUNO_SLWF03');
+  });
+  it('a decoration with a model takes only builds of its own model', () => {
+    const b = image();
+    expect(isNewer(manifest(b, { fw: '0.8.1', model: 'AUR-Q4' }), withModel())).toBe(true);
+    expect(isNewer(manifest(b, { fw: '0.8.1', model: 'AUR-X1' }), withModel())).toBe(false);
+    expect(isNewer(manifest(b, { fw: '0.8.1' }), withModel())).toBe(false);
+  });
+  it('an older decoration without a model can move to a model build of its board', () => {
+    expect(isNewer(manifest(image(), { fw: '0.8.0', model: 'AUR-Q4' }), info('0.7.1', '0.11.0'))).toBe(true);
+  });
+  it('reads the manifest from the model channel', async () => {
+    const b = image();
+    const seen: string[] = [];
+    const f = async (url: string) => (seen.push(url), new Response(JSON.stringify(manifest(b, { fw: '0.8.1', model: 'AUR-Q4' }))));
+    expect((await checkUpdate(withModel(), 'https://ota/', f))?.fw).toBe('0.8.1');
+    expect(seen).toEqual(['https://ota/AUR-Q4.json']);
+  });
+});
+
