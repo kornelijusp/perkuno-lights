@@ -1,5 +1,6 @@
 web/node_modules/
 web/dist/
+web/dist-app/
 web/backups/
 web/screenshots-review/
 web/e2e-result.json

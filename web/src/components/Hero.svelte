@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
   import Slider from './Slider.svelte';
+  import Lights from './Lights.svelte';
   import type { Device } from '../lib/device.svelte';
   import { percent } from '../lib/color';
   import { t } from '../lib/i18n';
@@ -10,7 +11,6 @@
   const on = $derived(!!device.state?.on);
   const bri = $derived(device.state?.bri ?? 128);
   const p = $derived(percent(bri));
-  const strip = $derived(`linear-gradient(to right, ${(stops.length > 1 ? stops : [stops[0], stops[0]]).join(', ')})`);
 </script>
 
 <section class="hero" class:off={!on} aria-label={device.name}>
@@ -23,8 +23,8 @@
       <Icon name="power" size={24} />
     </button>
   </div>
-  <!-- The only colour on the screen: what the LEDs show now. -->
-  <div class="leds" style="--strip:{strip}" aria-hidden="true"></div>
+  <!-- The only colour on the screen: what the decoration is doing now. -->
+  <Lights {on} {bri} {stops} fx={device.seg ? device.effects[device.seg.fx] : undefined} speed={device.seg?.sx ?? 128} count={device.info?.leds.count ?? 10} />
   <Slider
     icon="sun"
     name="bri"
@@ -80,17 +80,5 @@
   .power[aria-pressed='true'] {
     background: var(--ink);
     color: var(--ink-on);
-  }
-  .leds {
-    height: 4px;
-    border-radius: 2px;
-    background: var(--strip);
-    /* 12 short dashes, like the LEDs on the strip */
-    -webkit-mask: repeating-linear-gradient(to right, #000 0 calc(100% / 12 - 6px), transparent calc(100% / 12 - 6px) calc(100% / 12));
-    mask: repeating-linear-gradient(to right, #000 0 calc(100% / 12 - 6px), transparent calc(100% / 12 - 6px) calc(100% / 12));
-    transition: opacity 0.3s;
-  }
-  .off .leds {
-    background: var(--line);
   }
 </style>

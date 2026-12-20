@@ -1,14 +1,19 @@
-/* Scandinavian minimal: warm paper background, thin lines, one ink accent. Colour on screen comes only from the light itself. */
+/* Scandinavian minimal: white, thin lines, one ink accent. Colour on screen comes only from the light itself. */
 :root {
   color-scheme: light;
-  --bg: #f5f2ec;
-  --surface: #fbfaf7;
-  --soft: #efebe3;
-  --line: #e0dacf;
-  --text: #23211e;
-  --muted: #6f6a61;
-  --ink: #23211e;
-  --ink-on: #f5f2ec;
+  /* Safe areas: iOS and browsers give env(); the Android app shell (Capacitor) sets --safe-area-inset-* instead. */
+  --sa-top: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
+  --sa-right: max(env(safe-area-inset-right, 0px), var(--safe-area-inset-right, 0px));
+  --sa-bottom: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px));
+  --sa-left: max(env(safe-area-inset-left, 0px), var(--safe-area-inset-left, 0px));
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --soft: #f4f4f2;
+  --line: #e5e5e2;
+  --text: #151515;
+  --muted: #6b6b68;
+  --ink: #151515;
+  --ink-on: #ffffff;
   --clay: #b0623a;
   --danger: #a8392a;
   --r-s: 10px;

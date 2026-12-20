@@ -23,6 +23,9 @@
     dialog?.close();
     onpick(base);
   }
+  // locked decoration: WLED's own discovery is closed, the relay lists the owner's decorations (perkuno_lock.cpp)
+  const lock = $derived(!!device.info?.perkuno?.lock?.on);
+  const lockPeers = $derived(device.info?.perkuno?.lock?.peers ?? 0);
 </script>
 
 <dialog bind:this={dialog} aria-labelledby="tog-h" onclick={(e) => e.target === dialog && dialog?.close()}>
@@ -31,7 +34,7 @@
     <button class="icon-btn" aria-label={t('close')} onclick={() => dialog?.close()}><Icon name="close" size={22} /></button>
   </div>
 
-  {#if device.peers.length}
+  {#if device.peers.length || lockPeers}
     <div class="all">
       <Icon name="link" size={22} />
       <span class="nm">{t('togetherAll')}<small>{t('togetherAllHint')}</small></span>
@@ -78,10 +81,13 @@
     {/each}
   </div>
 
+  {#if lock}
+    <p class="note" data-note="lock-sync">{t('lockSyncNote', { n: lockPeers })}</p>
+  {/if}
   {#if device.peers.length}
     <p class="note">{t('togetherNote')}</p>
     <button class="chip off" data-act="alloff" disabled={busy} onclick={() => run(() => device.allOff())}><Icon name="power" size={18} />{t('allOff')}</button>
-  {:else}
+  {:else if !lockPeers}
     <p class="note">{t('noOthers')}</p>
   {/if}
 </dialog>

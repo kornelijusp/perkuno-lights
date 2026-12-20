@@ -48,8 +48,25 @@ export class WledClient {
       wsUrl?: (loc: { protocol: string; host: string }) => string;
       wsHello?: () => string;
       onWsClose?: (code: number) => void;
+      /** A locked decoration at home: the session parameter added to every address ("ps=…"). */
+      query?: () => string;
+      /** A 401 from a locked decoration: sign in again (new session or key); true = try once more. */
+      onUnauthorized?: () => Promise<boolean>;
     } = {},
   ) {}
+
+  /** Address of `path` on the decoration, with the session of a locked decoration. */
+  url(path: string): string {
+    const q = this.opts.query?.();
+    return this.base + path + (q ? (path.includes('?') ? '&' : '?') + q : '');
+  }
+
+  /** One request; a locked decoration that says 401 gets one new sign-in and one more try. */
+  private async req(path: string, init: RequestInit = {}): Promise<Response> {
+    const r = await this.f(this.url(path), init);
+    if (r.status === 401 && this.opts.onUnauthorized && (await this.opts.onUnauthorized())) return this.f(this.url(path), init);
+    return r;
+  }
 
   private get f(): FetchLike {
     return this.opts.fetch ?? ((i, init) => fetch(i, init));
@@ -59,7 +76,7 @@ export class WledClient {
     const ctl = new AbortController();
     const t = setTimeout(() => ctl.abort(), this.opts.timeoutMs ?? 6000);
     try {
-      const r = await this.f(this.base + path, { signal: ctl.signal, cache: 'no-store' });
+      const r = await this.req(path, { signal: ctl.signal, cache: 'no-store' });
       if (!r.ok) throw new Error(`HTTP ${r.status} ${path}`);
       return (await r.json()) as T;
     } finally {
@@ -82,7 +99,7 @@ export class WledClient {
   }
 
   async postJson(path: string, body: unknown): Promise<void> {
-    const r = await this.f(this.base + path, {
+    const r = await this.req(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -94,7 +111,7 @@ export class WledClient {
   async upload(name: string, text: string): Promise<void> {
     const fd = new FormData();
     fd.append('data', new Blob([text], { type: 'application/json' }), name);
-    const r = await this.f(this.base + '/upload', { method: 'POST', body: fd });
+    const r = await this.req('/upload', { method: 'POST', body: fd });
     if (!r.ok) throw new Error(`HTTP ${r.status} /upload`);
   }
 
@@ -108,7 +125,7 @@ export class WledClient {
       this.ws.send(JSON.stringify(patch));
       return;
     }
-    const r = await this.f(this.base + '/json/state', {
+    const r = await this.req('/json/state', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
@@ -127,7 +144,8 @@ export class WledClient {
     const open = () => {
       if (this.stopped) return;
       onStatus('connecting');
-      const ws = new Ctor(this.opts.wsUrl ? this.opts.wsUrl(loc) : wsUrl(this.base, loc));
+      const q = this.opts.query?.();
+      const ws = new Ctor(this.opts.wsUrl ? this.opts.wsUrl(loc) : wsUrl(this.base, loc) + (q ? '?' + q : ''));
       this.ws = ws;
       ws.onopen = () => {
         this.retry = 0;

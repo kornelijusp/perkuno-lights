@@ -1,6 +1,6 @@
 // WLED 16.0.1 behaviour shared by the Node mock (tools/mock-wled.mjs) and the in-browser demo (tools/make-demo.mjs).
 // Mirrors json.cpp deserializeState/serializeState for the fields the simple UI uses. No Node or DOM APIs here.
-export function createWled({ data, name = 'Stiklo blokelis', leds = 60, audio = true, peers = [], ip = '' }) {
+export function createWled({ data, name = 'Stiklo blokelis', leds = 60, audio = true, peers = [], ip = '', mac = 'a0b1c2d3e4f5' }) {
   const seg0 = () => ({
     id: 0, start: 0, stop: leds, len: leds, grp: 1, spc: 0, of: 0, on: true, frz: false, bri: 255, cct: 127, set: 0,
     col: [[255, 150, 60, 0], [0, 0, 0, 0], [0, 0, 0, 0]], fx: 0, sx: 128, ix: 128, pal: 0, c1: 128, c2: 128, c3: 16,
@@ -94,7 +94,7 @@ export function createWled({ data, name = 'Stiklo blokelis', leds = 60, audio = 
       fxcount: data.effects.length, palcount: data.palettes.length, cpalcount: 0, maps: [{ id: 0 }],
       wifi: { bssid: '00:00:00:00:00:00', rssi: -58, signal: 84, channel: 6, ap: false }, fs: { u: 12, t: 983, pmt: 0 }, ndc: peers.length,
       arch: 'esp32', core: 'v4.4.7', clock: 240, flash: 16, lwip: 0, freeheap: 180000, uptime: 0, time: new Date().toISOString(),
-      opt: 79, brand: 'WLED', product: 'FOSS', mac: 'a0b1c2d3e4f5', ip,
+      opt: 79, brand: 'WLED', product: 'FOSS', mac, ip,
       ...(audio ? { u: { AudioReactive: ['<i>on</i>'] } } : {}),
       ...extra,
     };

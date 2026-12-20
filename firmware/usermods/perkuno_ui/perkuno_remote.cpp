@@ -15,6 +15,7 @@
 // unreachable relay never stalls the LEDs.
 #include "perkuno_remote.h"
 #include "perkuno_remote_ca.h"
+#include "perkuno_lock.h"
 #include <WiFiClient.h>
 // WLED's common build flags carry -DBEARSSL_SSL_BASIC (meant for ESP8266): RSA-only cipher suites without
 // elliptic curves. Today's servers and certificates need ECDHE/ECDSA, so the full set is used here.
@@ -574,7 +575,24 @@ void handleText(char *data, size_t len) {
     if (root[F("claimed")] | false) pairCode[0] = 0;  // the code was just used; stop showing it
     phones = n;
   }
-  else if (t == F("revoked")) phones = 0;
+  else if (t == F("revoked")) { if (!(root[F("locked")] | false)) phones = 0; }
+  // "Only my account" – only ever from the relay, which checked that the owner asked (never from the home network)
+  else if (t == F("lock")) {
+    char b[96];
+    if (root["on"] | false) snprintf_P(b, sizeof(b), PSTR("{\"t\":\"lock\",\"on\":true,\"key\":\"%s\"}"), PerkunoLock::enable());
+    else { PerkunoLock::disable(); strcpy_P(b, PSTR("{\"t\":\"lock\",\"on\":false}")); }
+    releaseJSONBufferLock();
+    sendOwned(strdup(b), strlen(b));
+    return;
+  } else if (t == F("rotate")) {
+    char b[96];
+    snprintf_P(b, sizeof(b), PSTR("{\"t\":\"key\",\"key\":\"%s\"}"), PerkunoLock::rotate());
+    releaseJSONBufferLock();
+    if (PerkunoLock::locked()) sendOwned(strdup(b), strlen(b));
+    return;
+  } else if (t == F("peers")) {
+    PerkunoLock::setPeers(root[F("ips")].as<JsonArray>(), root[F("gk")] | "");
+  }
   else if (t == F("pair")) {
     strlcpy(pairCode, root[F("code")] | "", sizeof(pairCode));
     pairUntil = millis() + 1000UL * (root[F("ttl")] | 600);
@@ -640,6 +658,7 @@ bool handlingRemote() { return inRemote; }
 
 void setEnabled(bool v) {
   if (v == on) return;
+  if (!v && PerkunoLock::locked()) return;  // locked: the relay must stay reachable (the owner unlocks first)
   on = v;
   configNeedsWrite = true;
 }
@@ -648,7 +667,9 @@ void requestPair() {
   if (on) wantPair = true;
 }
 
-void unlinkAll() { wantUnlink = true; }
+void unlinkAll() {
+  if (!PerkunoLock::locked()) wantUnlink = true;  // locked: would take the decoration from its owner; unlock first
+}
 
 void onStateChange() {
   if (helloOk && !pushAt) pushAt = (millis() + 250) | 1;
@@ -681,6 +702,9 @@ void loop() {
           h[F("key")] = key;
           h[F("name")] = serverDescription;
           h["fw"] = perkunoFwVersion;
+          h[F("locked")] = PerkunoLock::locked();
+          h[F("ip")] = Network.localIP().toString();
+          h[F("mac")] = escapedMac;
           sendDoc();
           releaseJSONBufferLock();
         }

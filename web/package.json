@@ -2,12 +2,13 @@
   "name": "led-valdymas-web",
   "private": true,
   "license": "EUPL-1.2",
-  "version": "0.6.0",
+  "version": "0.13.1",
   "type": "module",
-  "description": "Paprastas WLED valdymo UI dekoracijoms (veikia pačiame valdiklyje)",
+  "description": "Paprastas WLED valdymo UI dekoracijoms (veikia pa\u010diame valdiklyje)",
   "scripts": {
     "dev": "vite",
     "build": "vite build && node tools/gzip-dist.mjs && node tools/make-demo.mjs",
+    "build:app": "vite build -c vite.app.config.ts",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "test": "vitest run",
     "mock": "node tools/mock-wled.mjs"

@@ -7,7 +7,7 @@ import http from 'node:http';
 import { readFileSync, existsSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { WebSocketServer, WebSocket } from 'ws';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createWled } from './wled-core.mjs';
 
 const arg = (k, d) => {
@@ -20,7 +20,7 @@ const NAME = arg('name', 'Stiklo blokelis');
 const SERVE = arg('serve', '');
 const PEERS = (arg('peer', '') || '').split(',').filter(Boolean);
 const data = JSON.parse(readFileSync(new URL('./wled-16.0.1.json', import.meta.url), 'utf8'));
-const dev = createWled({ data, name: NAME, leds: Number(arg('leds', 60)), audio: !flag('no-audio'), peers: PEERS, ip: `127.0.0.1:${PORT}` });
+const dev = createWled({ data, name: NAME, leds: Number(arg('leds', 60)), audio: !flag('no-audio'), peers: PEERS, ip: `127.0.0.1:${PORT}`, mac: arg('mac', 'a0b1c2d3e4f5') });
 const log = [];
 // Perkuno firmware imitation: --perkuno <version> adds info.perkuno/release and accepts POST /update.
 // A fake firmware image carries the marker "perkuno-fw:<ver>;" so the mock knows which version it "boots".
@@ -32,6 +32,19 @@ const ota = new Map(); // test files served under /__ota/ (manifest + firmware),
 const RELAY = arg('relay', '');
 const RELAY_LINK = arg('relay-link', '');
 const remote = { on: false, conn: false, phones: 0, code: '', until: 0, key: randomBytes(32).toString('base64url'), ws: null, timer: null, ota: null };
+// "Only my account" imitation (firmware perkuno_lock.cpp): gate with nonce/login sessions, keys from the relay.
+const LOCK_IP = arg('lan-ip', '192.168.1.' + (PORT % 200 + 20)); // what the hello reports (the relay accepts private ranges only)
+const lock = { key: null, sessions: new Map(), nonces: new Map(), peers: [], gk: null };
+const lockNew = () => (lock.key = randomBytes(24).toString('base64url'));
+const lockDrop = () => { lock.sessions.clear(); lock.nonces.clear(); for (const c of wss.clients) c.close(1008); };
+const clientIp = (req) => String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+function lockAuthorized(req, url) {
+  const s = lock.sessions.get(url.searchParams.get('ps') || '');
+  if (!s || s.ip !== clientIp(req) || Date.now() - s.last > 30 * 60_000) return false;
+  s.last = Date.now();
+  return true;
+}
+const lockInfo = () => ({ on: !!lock.key, peers: lock.peers.length, sync: !!(lock.key && lock.peers.length && lock.gk) });
 const remoteInfo = (away) => ({ on: remote.on, conn: remote.conn, phones: remote.phones, ...(away ? {} : { link: RELAY_LINK, ...(remote.code && Date.now() < remote.until ? { code: remote.code, ttl: Math.round((remote.until - Date.now()) / 1000) } : {}) }) });
 
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': '*', 'Access-Control-Allow-Headers': '*' };
@@ -50,7 +63,8 @@ const files = new Map();
 if (SERVE && existsSync(SERVE)) files.set(SERVE.endsWith('.gz') ? '/index.htm.gz' : '/index.htm', readFileSync(SERVE));
 if (flag('fullui')) files.set('/wled.htm.gz', BUILTIN_UI);
 const fsUsedKb = () => 12 + Math.ceil([...files.values()].reduce((a, b) => a + b.length, 0) / 1024);
-const info = (away = false) => dev.info({ ...(perkunoVer ? { release: 'PERKUNO_SLWF03', repo: 'kornelijusp/perkuno-lights', perkuno: { ui: perkunoVer, fw: perkunoVer, full: '/?wled', remember: true, saves: 0, ...(RELAY ? { remote: remoteInfo(away) } : {}) } } : {}), ws: wss.clients.size, fs: { u: fsUsedKb(), t: 983, pmt: 0 }, uptime: Math.round(process.uptime()) });
+let stored = 0;
+const info = (away = false) => dev.info({ ...(perkunoVer ? { release: 'PERKUNO_SLWF03', repo: 'kornelijusp/perkuno-lights', perkuno: { ui: perkunoVer, fw: perkunoVer, full: '/?wled', remember: true, saves: 0, stored, ...(RELAY ? { remote: remoteInfo(away), lock: lockInfo() } : {}) } } : {}), ws: wss.clients.size, fs: { u: fsUsedKb(), t: 983, pmt: 0 }, uptime: Math.round(process.uptime()) });
 
 function sendFile(res, path) {
   const gzPath = files.has(path) ? null : path + '.gz';
@@ -98,7 +112,7 @@ function relayStart() {
   if (!RELAY || !remote.on || remote.ws) return;
   const ws = new WebSocket(RELAY);
   remote.ws = ws;
-  ws.on('open', () => relaySend({ t: 'hello', key: remote.key, name: NAME, fw: perkunoVer }));
+  ws.on('open', () => relaySend({ t: 'hello', key: remote.key, name: NAME, fw: perkunoVer, locked: !!lock.key, ip: LOCK_IP, mac: dev.info({}).mac }));
   ws.on('error', () => {});
   ws.on('close', () => {
     if (remote.ws !== ws) return;
@@ -114,7 +128,13 @@ function relayStart() {
     const res = (s, b = null) => relaySend({ t: 'res', i: m.i, s, b });
     if (m.t === 'ok') { remote.conn = true; remote.phones = m.phones; return broadcast(); }
     if (m.t === 'phones') { remote.phones = m.n; return; }
-    if (m.t === 'revoked') { remote.phones = 0; return; }
+    if (m.t === 'revoked') { if (!m.locked) remote.phones = 0; return; }
+    if (m.t === 'lock') {
+      if (m.on) { lockNew(); lockDrop(); log.push({ t: Date.now(), via: 'relay-lock', patch: { on: true } }); return relaySend({ t: 'lock', on: true, key: lock.key }); }
+      lock.key = null; lockDrop(); log.push({ t: Date.now(), via: 'relay-lock', patch: { on: false } }); return relaySend({ t: 'lock', on: false });
+    }
+    if (m.t === 'rotate') { if (lock.key) { lockNew(); lockDrop(); relaySend({ t: 'key', key: lock.key }); } return; }
+    if (m.t === 'peers') { lock.peers = m.ips || []; lock.gk = m.gk || null; return; }
     if (m.t === 'pair') { remote.code = m.code; remote.until = Date.now() + m.ttl * 1000; return; }
     if (m.t === 'ws') { if (!(m.b?.v === true && Object.keys(m.b).length === 1)) handlePatch(JSON.stringify(m.b), null, 'relay'); return; }
     if (m.t !== 'req') return;
@@ -153,17 +173,27 @@ function relayOtaChunk(buf) {
   const ok = fw[0] === 0xe9 && createHash('sha256').update(fw).digest('hex') === o.sha && !!ver;
   log.push({ t: Date.now(), via: 'relay-update', patch: { size: fw.length, ver: ver ? ver[1] : null, ok } });
   relaySend({ t: 'res', i: o.i, s: ok ? 200 : 500, b: ok ? { success: true } : { error: 'checksum' } });
-  if (ok) setTimeout(() => { perkunoVer = ver[1]; rebootUntil = Date.now() + 1500; for (const c of wss.clients) c.terminate(); relayStop(); remote.timer = setTimeout(relayStart, 1500); }, 300);
+  if (ok) setTimeout(() => { perkunoVer = ver[1]; rebootUntil = Date.now() + 1500; lock.sessions.clear(); /* RAM: the restart drops sessions, the lock stays */ for (const c of wss.clients) c.terminate(); relayStop(); remote.timer = setTimeout(relayStart, 1500); }, 300);
 }
 
 // Home-only switches; a request that came through the relay cannot use them (as in the firmware).
 function remoteSwitches(p, via) {
   const c = p.perkuno;
   delete p.perkuno;
+  // schedule presets written without running them (perkuno_ui.cpp queueStore/writeStored), allowed from anywhere
+  if (Array.isArray(c?.store)) {
+    const ps = dev.presets();
+    for (const o of c.store) {
+      if (!(o?.id >= 240 && o.id <= 249)) continue;
+      if (o.cmd && typeof o.cmd === 'object') ps[o.id] = { ...o.cmd, n: o.n || '~ Perkuno ~' };
+      else delete ps[o.id];
+      stored++;
+    }
+  }
   if (!c || !RELAY || via === 'relay') return;
-  if (typeof c.remote === 'boolean' && c.remote !== remote.on) { remote.on = c.remote; if (remote.on) relayStart(); else relayStop(); }
+  if (typeof c.remote === 'boolean' && c.remote !== remote.on && !(lock.key && !c.remote)) { remote.on = c.remote; if (remote.on) relayStart(); else relayStop(); }
   if (c.pair && remote.on) relaySend({ t: 'pair' });
-  if (c.unlink) {
+  if (c.unlink && !lock.key) {
     relaySend({ t: 'revoke' });
     remote.phones = 0;
     remote.code = '';
@@ -187,9 +217,46 @@ function handlePatch(body, res, via) {
   if (res) json(res, p.v ? dev.snapshot() : { success: true });
 }
 
+// Test hook: POST /__mock/lan {"down":true} = the phone left the home Wi-Fi (LAN requests and sockets fail, the relay link stays)
+let lanDown = false;
 const server = http.createServer((req, res) => {
+  if (req.url.startsWith('/__mock/lan') && req.method === 'POST') {
+    let b = '';
+    req.on('data', (c) => (b += c));
+    req.on('end', () => {
+      lanDown = !!JSON.parse(b || '{}').down;
+      if (lanDown) for (const c of wss.clients) c.terminate();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ lanDown }));
+    });
+    return;
+  }
+  if (lanDown && !req.url.startsWith('/__')) return req.socket.destroy();
   const url = new URL(req.url, 'http://x');
   const path = url.pathname;
+  // the gate (perkuno_lock.cpp Gate): everything but the page and the sign-in needs a session while locked
+  if (lock.key && !path.startsWith('/__') && !['/perkuno/nonce', '/perkuno/login'].includes(path) && !(path === '/' && req.method === 'GET') && !lockAuthorized(req, url)) {
+    if (path === '/json/info' && req.method === 'GET') return json(res, { locked: true, mac: dev.info({}).mac, name: '', perkuno: { fw: perkunoVer, lock: { on: true } } });
+    return json(res, { error: 'locked' }, 401);
+  }
+  if (path === '/perkuno/nonce') {
+    if (!lock.key) return json(res, { locked: false }, 404);
+    const n = randomBytes(18).toString('base64url');
+    lock.nonces.set(n, Date.now() + 60_000);
+    return json(res, { n });
+  }
+  if (path === '/perkuno/login') {
+    if (!lock.key) return json(res, { locked: false }, 404);
+    const n = url.searchParams.get('n') || '';
+    const p = Buffer.from(url.searchParams.get('p') || '');
+    const exp = lock.nonces.get(n);
+    lock.nonces.delete(n);
+    const want = Buffer.from(createHmac('sha256', lock.key).update('perkuno-login:' + n).digest('hex'));
+    if (!exp || Date.now() > exp || p.length !== want.length || !timingSafeEqual(p, want)) return json(res, { error: 'denied' }, 403);
+    const s = randomBytes(24).toString('base64url');
+    lock.sessions.set(s, { ip: clientIp(req), last: Date.now() });
+    return json(res, { s, ttl: 1800 });
+  }
   if (req.method === 'OPTIONS') return res.writeHead(200, { ...CORS, 'Access-Control-Max-Age': '7200' }), res.end();
   if (req.method === 'POST' && (path === '/json/state' || path === '/json')) {
     let body = '';
@@ -213,7 +280,7 @@ const server = http.createServer((req, res) => {
       log.push({ t: Date.now(), via: 'update', patch: { size: part ? part.data.length : 0, ver: ver ? ver[1] : null } });
       if (!perkunoVer || !part || part.data[0] !== 0xe9 || !ver) return page(res, 'Update failed!', 500);
       page(res, 'Update successful! Rebooting...');
-      setTimeout(() => { perkunoVer = ver[1]; rebootUntil = Date.now() + 1500; for (const c of wss.clients) c.terminate(); }, 300);
+      setTimeout(() => { perkunoVer = ver[1]; rebootUntil = Date.now() + 1500; lock.sessions.clear(); /* RAM: the restart drops sessions, the lock stays */ for (const c of wss.clients) c.terminate(); }, 300);
     });
     return;
   }
@@ -266,6 +333,8 @@ const server = http.createServer((req, res) => {
     dev.reset();
     remote.on = false;
     remote.phones = 0;
+    lock.key = null;
+    lock.sessions.clear();
     relayStop();
     for (const n of [...files.keys()]) if (n.endsWith('.json')) files.delete(n);
     return json(res, { ok: true });
@@ -282,7 +351,7 @@ const server = http.createServer((req, res) => {
     case '/json/nodes': return json(res, { nodes: dev.nodes() });
     case '/presets.json': return json(res, dev.presets());
     case '/json/cfg': return json(res, dev.cfg());
-    case '/__mock/state': return json(res, { perkuno: perkunoVer, remote: { on: remote.on, conn: remote.conn, phones: remote.phones }, log, state: dev.snapshot(), presets: dev.presets(), cfg: dev.cfg(), files: Object.fromEntries([...files.entries()].filter(([n]) => n.endsWith('.json')).map(([n, b]) => [n, b.toString()])) });
+    case '/__mock/state': return json(res, { perkuno: perkunoVer, remote: { on: remote.on, conn: remote.conn, phones: remote.phones }, lock: { ...lockInfo(), key: lock.key, sessions: lock.sessions.size, peers: lock.peers }, log, state: dev.snapshot(), presets: dev.presets(), cfg: dev.cfg(), files: Object.fromEntries([...files.entries()].filter(([n]) => n.endsWith('.json')).map(([n, b]) => [n, b.toString()])) });
     case '/__mock/log': return json(res, log);
     case '/settings': return page(res, '<h1>WLED settings (mock)</h1>');
     case '/':
@@ -300,7 +369,10 @@ const server = http.createServer((req, res) => {
 
 const wss = new WebSocketServer({ noServer: true });
 server.on('upgrade', (req, socket, head) => {
-  if (new URL(req.url, 'http://x').pathname !== '/ws') return socket.destroy();
+  if (lanDown) return socket.destroy();
+  const u = new URL(req.url, 'http://x');
+  if (u.pathname !== '/ws') return socket.destroy();
+  if (lock.key && !lockAuthorized(req, u)) return socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n');
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
 });
 wss.on('connection', (ws) => {

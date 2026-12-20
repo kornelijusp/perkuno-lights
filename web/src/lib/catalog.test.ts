@@ -12,7 +12,9 @@ import {
   presetList,
   resolveEffects,
   scenePatch,
+  inSeason,
 } from './catalog';
+import { sceneItems } from './looks';
 import { applyPatch } from './wled/patch';
 import type { WledState } from './wled/types';
 
@@ -147,5 +149,39 @@ describe('presets', () => {
   it('finds the first free slot', () => {
     expect(freePresetId({ '0': {}, '1': { n: 'a' }, '2': {} })).toBe(2);
     expect(freePresetId({})).toBe(1);
+  });
+});
+
+describe('holiday and season scenes', () => {
+  it('use only effects and palettes WLED 16.0.1 has, ids unique', () => {
+    for (const s of SCENES) {
+      expect(wled.effects, s.id).toContain(s.fx);
+      if (s.pal) expect(wled.palettes, s.id).toContain(s.pal);
+    }
+    expect(new Set(SCENES.map((s) => s.id)).size).toBe(SCENES.length);
+  });
+  it('season ranges, also over New Year', () => {
+    const ny = SCENES.find((s) => s.id === 'newyear')!;
+    expect(inSeason(ny, new Date(2026, 11, 31))).toBe(true);
+    expect(inSeason(ny, new Date(2027, 0, 3))).toBe(true);
+    expect(inSeason(ny, new Date(2027, 0, 10))).toBe(false);
+    expect(inSeason(SCENES.find((s) => s.id === 'candles')!, new Date())).toBe(false);
+  });
+  it("today's holiday comes first, everyday scenes before other holidays", () => {
+    const names = wled.effects;
+    const dec = sceneItems(names, false, 'lt', new Date(2026, 11, 28)).map((i) => i.key);
+    expect(dec[0]).toBe('s:newyear');
+    expect(dec[1]).toBe('s:candles');
+    expect(dec.indexOf('s:easter')).toBeGreaterThan(dec.indexOf('s:fire'));
+    const feb = sceneItems(names, false, 'lt', new Date(2027, 1, 16)).map((i) => i.key);
+    expect(feb[0]).toBe('s:lithuania');
+  });
+  it('the Lithuanian flag scene is recognised as active, and a different colour is not', () => {
+    const lt = SCENES.find((s) => s.id === 'lithuania')!;
+    const seg = scenePatch(lt, wled.effects, wled.palettes)!.seg as { fx: number; pal: number };
+    const st = { on: true, bri: 128, seg: [{ id: 0, fx: seg.fx, pal: seg.pal, col: lt.col, sx: 40, ix: 128 }] } as unknown as WledState;
+    expect(activeSceneId(st, wled.effects, wled.palettes)).toBe('lithuania');
+    (st.seg[0] as { col: number[][] }).col = [[1, 2, 3]];
+    expect(activeSceneId(st, wled.effects, wled.palettes)).toBeNull();
   });
 });

@@ -10,12 +10,20 @@
   import Together from './components/Together.svelte';
   import UpdateDialog from './components/UpdateDialog.svelte';
   import Remote from './components/Remote.svelte';
+  import Share from './components/Share.svelte';
+  import Schedule from './components/Schedule.svelte';
   import { RemoteClient, RemoteSession, isRemotePage, pairCodeFromHash, remoteUpload } from './lib/remote';
   import { Updater } from './lib/updater.svelte';
   import { Device } from './lib/device.svelte';
-  import { normalizeBase } from './lib/wled/client';
+  import { WledClient, normalizeBase } from './lib/wled/client';
   import { currentLook } from './lib/catalog';
   import { lang, t } from './lib/i18n';
+  import type { AppLink } from './lib/applink';
+
+  // Set only inside the phone app (Shell.svelte): how this decoration is reached and what the app needs to hear back.
+  // It never changes while this page is shown: the app mounts a new page for another decoration or route.
+  const props: { app?: AppLink | null } = $props();
+  const app = untrack(() => props.app ?? null);
 
   type Tab = 'home' | 'scenes' | 'tune';
   const TABS: { id: Tab; icon: string; label: string }[] = [
@@ -25,14 +33,35 @@
   ];
 
   // Served by the relay (away from home): same page, requests go through the relay with this phone's token.
-  const session = isRemotePage() ? new RemoteSession() : null;
+  const session = app ? app.session : isRemotePage() ? new RemoteSession() : null;
   type Link = 'none' | 'claiming' | 'ready' | 'code' | 'full' | 'failed';
   let link = $state<Link>(session?.token ? 'ready' : 'none');
 
-  const device = session ? new Device(() => new RemoteClient(session)) : new Device();
+  // "Only my account" at home: every request carries the session this phone signed in with (Shell.svelte).
+  const local = app?.local ?? null;
+  const device = session
+    ? new Device(() => new RemoteClient(session))
+    : new Device((base) => new WledClient(base, local ? { query: local.query, onUnauthorized: local.relogin } : {}));
+  let shareSheet: ReturnType<typeof Share> | undefined = $state();
+  const lockOn = $derived(!!device.info?.perkuno?.lock?.on);
   let tab = $state<Tab>('home');
   let sheet: ReturnType<typeof Together> | undefined = $state();
-  const updater = session ? new Updater(device, { fetch: session.fetch, upload: remoteUpload(session) }) : new Updater(device);
+  // a locked decoration at home: requests to it carry the session, and after the restart (sessions live in its RAM)
+  // the phone signs in again; downloads from the update server go out unchanged
+  const lockedFetch = local
+    ? async (url: string, init?: RequestInit): Promise<Response> => {
+        const own = !!device.base && url.startsWith(device.base);
+        const withPs = () => (own && local.query() ? url + (url.includes('?') ? '&' : '?') + local.query() : url);
+        let r = await fetch(withPs(), init);
+        if (!own) return r;
+        const locked = r.status === 401 || (url.endsWith('/json/info') && r.ok && (await r.clone().json().catch(() => ({})))?.locked === true);
+        if (locked && (await local.relogin())) r = await fetch(withPs(), init);
+        return r;
+      }
+    : undefined;
+  const updater = session
+    ? new Updater(device, { fetch: session.fetch, upload: remoteUpload(session) })
+    : new Updater(device, lockedFetch ? { fetch: lockedFetch } : {});
   let updDialog: ReturnType<typeof UpdateDialog> | undefined = $state();
   let fsFullUi = $state(false); // /wled.htm copy left by tools/install-device.sh (filesystem install)
 
@@ -45,7 +74,9 @@
       session.forget();
       device.close();
       link = 'none';
+      app?.lost();
     };
+    if (app) return; // the app links itself at home, there is no link to open
     const claim = () => {
       const code = pairCodeFromHash(location.hash);
       if (!code) return;
@@ -65,6 +96,10 @@
       void device.open('/api/d');
       return () => device.close();
     }
+    if (app) {
+      void device.open(app.base);
+      return () => device.close();
+    }
     const go = () => void device.open(baseFromHash());
     go();
     window.addEventListener('hashchange', go);
@@ -81,7 +116,7 @@
   $effect(() => {
     const base = device.base;
     fsFullUi = false;
-    if (session) return; // WLED's own pages are not served through the relay
+    if (session || app) return; // WLED's own pages are not served through the relay, and the app has no way back from them
     // Answers can arrive out of order when the decoration is switched quickly: keep only the current one.
     fetch(base + '/wled.htm', { method: 'HEAD' })
       .then((r) => device.base === base && (fsFullUi = r.ok))
@@ -106,7 +141,36 @@
     device.info?.perkuno?.full ? device.base + device.info.perkuno.full : fsFullUi ? device.base + '/wled.htm' : null,
   );
 
+  // The app: at home with the remote switch on, this phone links itself (no link, no QR code).
+  let phoneLinked = $state(app?.linked ?? false);
+  let linking = $state<'idle' | 'busy' | 'failed'>('idle');
+  let autoTried = false;
+  async function linkThisPhone() {
+    if (!app || linking === 'busy') return;
+    linking = 'busy';
+    const code = await device.requestPair();
+    phoneLinked = code ? await app.pair(code) : false;
+    linking = phoneLinked ? 'idle' : 'failed';
+    void device.refreshInfo();
+  }
+  const remoteUp = $derived(!!device.info?.perkuno?.remote?.on && !!device.info?.perkuno?.remote?.conn);
+  $effect(() => {
+    if (!app || session || !remoteUp) return;
+    untrack(() => {
+      if (!app.signedIn || phoneLinked || autoTried || !app.auto()) return;
+      autoTried = true;
+      void linkThisPhone();
+    });
+  });
+  // At home the decoration stopped answering (the phone left the Wi-Fi): the app decides whether to go through the relay.
+  $effect(() => {
+    // the page lost its decoration (Wi-Fi ↔ mobile data, relay link dropped): the app chooses the way again
+    if (app && device.status === 'offline' && !device.locked) untrack(() => app.offline());
+    else if (app && device.status === 'ready') untrack(() => app.recovered?.());
+  });
+
   function pick(base: string) {
+    if (app) return app.pick(base);
     location.hash = base ? `d=${base.replace(/^https?:\/\//, '')}` : '';
   }
 
@@ -115,6 +179,7 @@
     await session.unlinkThisPhone();
     device.close();
     link = 'none';
+    app?.lost();
   }
 
   function show(next: Tab) {
@@ -132,6 +197,9 @@
 
 <div class="app">
   <header class="top">
+    {#if app?.list}
+      <button class="icon-btn" data-act="list" aria-label={t('aList')} onclick={() => app.list?.()}><Icon name="back" size={22} /></button>
+    {/if}
     {#if session}
       <span class="device-btn"><span class="dev-name">{link !== 'ready' ? 'Perkuno Lights' : device.status === 'loading' ? t('loading') : device.name}</span></span>
       <span class="away"><Icon name="link" size={14} />{t('rBadge')}</span>
@@ -141,10 +209,15 @@
         <Icon name="chevron" size={18} />
       </button>
     {/if}
-    {#if device.state && device.peers.length}
-      <button class="together" aria-haspopup="dialog" aria-pressed={device.syncOn} onclick={() => sheet?.open()}>
-        <Icon name="link" size={16} />{device.syncOn ? t('nTogether', { n: device.together }) : t('separate')}
+    {#if lockOn}<span class="away" data-badge="locked"><Icon name="lock" size={14} />{t('lockedBadge')}</span>{/if}
+    {#if device.state}
+      <!-- sync with the other decorations here, always one tap away -->
+      <button class="together" data-act="sync" aria-haspopup="dialog" aria-pressed={device.syncOn} onclick={() => sheet?.open()}>
+        <Icon name="link" size={16} />{device.syncOn && device.together > 1 ? t('nTogether', { n: device.together }) : t('syncShort')}
       </button>
+    {/if}
+    {#if app?.share && device.state && (phoneLinked || session)}
+      <button class="icon-btn" data-act="share" aria-haspopup="dialog" aria-label={t('share')} onclick={() => shareSheet?.open()}><Icon name="people" size={22} /></button>
     {/if}
   </header>
 
@@ -166,12 +239,19 @@
       <span class="spinner" aria-hidden="true"></span>
       <p>{t('loading')}</p>
     </div>
+  {:else if device.status === 'offline' && !device.state && device.locked}
+    <div class="center" role="alert" data-locked>
+      <Icon name="lock" size={36} />
+      <p class="title">{t('lockedBadge')}</p>
+      <p class="hint">{app ? t('aLocked') : t('lockedPage')}</p>
+      {#if app}<button class="chip primary" onclick={() => device.retry()}><Icon name="refresh" size={18} />{t('retry')}</button>{/if}
+    </div>
   {:else if device.status === 'offline' && !device.state}
     <div class="center" role="alert">
       <Icon name="offline" size={36} />
       <p class="title">{t('offline')}</p>
       <p class="hint">{session ? t('rOfflineHint') : t('offlineHint')}</p>
-      <button class="chip primary" onclick={() => device.retry()}><Icon name="refresh" size={18} />{t('retry')}</button>
+      <button class="chip primary" data-act="retry" onclick={() => (app ? app.offline() : device.retry())}><Icon name="refresh" size={18} />{t('retry')}</button>
     </div>
   {:else if device.state}
     {#if device.status === 'offline' || device.conn === 'closed'}
@@ -195,6 +275,7 @@
         <Library {device} />
       {:else}
         <Tune {device} {lookName} />
+        {#if device.info?.perkuno?.stored !== undefined}<Schedule {device} />{/if}
         {#if updater.supported}
           <div class="upd-row">
             <span class="nm">{t('upd')} {device.info?.perkuno?.fw}
@@ -212,11 +293,16 @@
             {/if}
           </div>
         {/if}
-        {#if !session}<Remote {device} />{/if}
+        {#if !session}
+          <Remote
+            {device}
+            phone={app ? { signedIn: app.signedIn, signIn: () => app.signIn(), linked: phoneLinked, state: linking, link: linkThisPhone, switched: (on) => (app.switched(on), on && (autoTried = false)), unlinked: () => ((phoneLinked = false), (autoTried = true), app.unlinked()) } : null}
+          />
+        {/if}
         <footer>
           {#if session}
             <button class="linkish" data-act="forget" onclick={forgetPhone}>{t('rForget')}</button>
-          {:else}
+          {:else if !app}
             <a href={device.base + '/settings'}>{t('advanced')}</a>
             {#if fullUiHref}<a href={fullUiHref}>{t('fullWled')}</a>{/if}
           {/if}
@@ -236,13 +322,14 @@
 </div>
 
 <Together bind:this={sheet} {device} onpick={pick} />
+{#if app?.share}<Share bind:this={shareSheet} share={app.share} />{/if}
 <UpdateDialog bind:this={updDialog} {updater} current={device.info?.perkuno?.fw ?? ''} />
 
 <style>
   .app {
     max-width: 520px;
     margin: 0 auto;
-    padding: max(var(--s3), env(safe-area-inset-top)) var(--s5) calc(96px + env(safe-area-inset-bottom));
+    padding: max(var(--s3), var(--sa-top)) max(var(--s5), var(--sa-right)) calc(96px + var(--sa-bottom)) max(var(--s5), var(--sa-left));
     min-height: 100dvh;
   }
   .top {
@@ -262,6 +349,7 @@
     font-weight: 600;
     letter-spacing: 0.01em;
     min-width: 0;
+    margin-right: auto; /* stays next to the back button in the app */
   }
   .dev-name {
     overflow: hidden;
@@ -412,7 +500,7 @@
     display: flex;
     justify-content: center;
     gap: var(--s2);
-    padding: var(--s2) var(--s4) max(var(--s2), env(safe-area-inset-bottom));
+    padding: var(--s2) var(--s4) max(var(--s2), var(--sa-bottom));
     background: var(--bg);
     border-top: 1px solid var(--line);
   }

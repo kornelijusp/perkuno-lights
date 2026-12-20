@@ -47,6 +47,8 @@ export interface SceneDef {
   ix?: number;
   sound?: boolean;
   preview: string[];
+  /** Holiday or season: shown first between these dates (MMDD, inclusive; start > end wraps over New Year). */
+  season?: [number, number];
 }
 
 export const SCENES: SceneDef[] = [
@@ -58,6 +60,15 @@ export const SCENES: SceneDef[] = [
   { id: 'aurora', icon: 'aurora', lt: 'Pašvaistė', en: 'Aurora', fx: 'Aurora', pal: 'Aurora', sx: 24, ix: 128, preview: ['#065f46', '#10b981', '#8b5cf6'] },
   { id: 'fire', icon: 'flame', lt: 'Židinys', en: 'Fireplace', fx: 'Fire 2012', pal: 'Fire', sx: 64, ix: 160, preview: ['#7f1d1d', '#ea580c', '#facc15'] },
   { id: 'party', icon: 'moon', lt: 'Vakarėlis', en: 'Party', fx: 'Colorwaves', pal: 'Party', sx: 128, ix: 128, preview: ['#8b5cf6', '#ec4899', '#f97316', '#3b82f6'] },
+  // holidays and seasons (shown first in their time of year, always available)
+  { id: 'newyear', icon: 'bolt', lt: 'Naujieji metai', en: 'New Year', fx: 'Fireworks Starburst', pal: 'Party', sx: 120, ix: 160, season: [1226, 106], preview: ['#facc15', '#ec4899', '#3b82f6', '#f8fafc'] },
+  { id: 'lithuania', icon: 'flag', lt: 'Lietuvos šventė', en: 'Lithuania', fx: 'Running', pal: '* Colors Only', col: [[253, 185, 19], [0, 106, 68], [193, 39, 45]], sx: 40, ix: 128, season: [214, 312], preview: ['#fdb913', '#006a44', '#c1272d'] },
+  { id: 'valentine', icon: 'heart', lt: 'Valentino diena', en: "Valentine's Day", fx: 'Twinklefox', pal: 'Pink Candy', sx: 70, ix: 150, season: [207, 214], preview: ['#be123c', '#f472b6', '#fecdd3'] },
+  { id: 'easter', icon: 'egg', lt: 'Velykos', en: 'Easter', fx: 'Fairytwinkle', pal: 'Pastel', sx: 70, ix: 150, season: [320, 425], preview: ['#fde68a', '#a7f3d0', '#c4b5fd', '#fbcfe8'] },
+  { id: 'spring', icon: 'flower', lt: 'Pavasaris', en: 'Spring', fx: 'Colorwaves', pal: 'Sakura', sx: 60, ix: 128, season: [301, 531], preview: ['#fbcfe8', '#f9a8d4', '#bef264'] },
+  { id: 'summer', icon: 'sun', lt: 'Vasaros vakaras', en: 'Summer evening', fx: 'Colorwaves', pal: 'Sunset', sx: 50, ix: 128, season: [601, 831], preview: ['#4b2a6b', '#d94a3d', '#f0a868'] },
+  { id: 'autumn', icon: 'leaf', lt: 'Ruduo', en: 'Autumn', fx: 'Colorwaves', pal: 'Autumn', sx: 50, ix: 128, season: [901, 1130], preview: ['#7c2d12', '#d97706', '#facc15'] },
+  { id: 'halloween', icon: 'moon', lt: 'Helovinas', en: 'Halloween', fx: 'Twinklefox', pal: '* Colors Only', col: [[255, 90, 0], [110, 0, 200], [255, 150, 0]], sx: 90, ix: 170, season: [1020, 1101], preview: ['#ff5a00', '#6e00c8', '#ff9600'] },
   { id: 'music', icon: 'music', lt: 'Muzika', en: 'Music', fx: 'Gravcenter', pal: 'Rainbow', sx: 128, ix: 128, sound: true, preview: ['#22c55e', '#eab308', '#ef4444'] },
 ];
 
@@ -92,6 +103,14 @@ export function resolveEffects(effectNames: string[], withSound: boolean): Resol
     .filter((e) => e.id >= 0);
 }
 
+/** Is `date` inside a scene's season (MMDD range, may wrap over New Year)? */
+export function inSeason(sc: SceneDef, date = new Date()): boolean {
+  if (!sc.season) return false;
+  const d = (date.getMonth() + 1) * 100 + date.getDate();
+  const [a, b] = sc.season;
+  return a <= b ? d >= a && d <= b : d >= a || d <= b;
+}
+
 export function scenePatch(scene: SceneDef, effectNames: string[], palettes: string[]): StatePatch | null {
   const fx = effectNames.indexOf(scene.fx);
   if (fx < 0) return null;
@@ -113,7 +132,7 @@ export function activeSceneId(state: WledState, effectNames: string[], palettes:
   for (const sc of SCENES) {
     if (effectNames.indexOf(sc.fx) !== s.fx) continue;
     if (sc.pal !== undefined && palettes.indexOf(sc.pal) !== s.pal) continue;
-    if (!sc.pal && sc.col && toHex(sc.col[0]) !== toHex(s.col[0])) continue;
+    if ((!sc.pal || sc.pal.startsWith('*')) && sc.col && toHex(sc.col[0]) !== toHex(s.col[0])) continue;
     return sc.id;
   }
   return null;
@@ -176,7 +195,7 @@ export const AUTOSAVE_NAME = /^~ \d{2}-\d{2} \d{2}:\d{2}:\d{2} ~$/;
 export function presetList(presets: Presets): PresetItem[] {
   return Object.entries(presets)
     .map(([k, p]) => ({ id: Number(k), p }))
-    .filter(({ id, p }) => id > 0 && id < 251 && typeof p.n === 'string' && p.n.trim() !== '' && !AUTOSAVE_NAME.test(p.n.trim()))
+    .filter(({ id, p }) => id > 0 && id < 240 && typeof p.n === 'string' && p.n.trim() !== '' && !AUTOSAVE_NAME.test(p.n.trim()))
     .sort((a, b) => a.id - b.id)
     .map(({ id, p }) => {
       const seg = Array.isArray(p.seg) ? p.seg[0] : p.seg;

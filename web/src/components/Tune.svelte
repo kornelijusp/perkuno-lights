@@ -8,7 +8,8 @@
   import { gradient } from '../lib/looks';
   import { lang, t } from '../lib/i18n';
 
-  let { device, lookName }: { device: Device; lookName: string } = $props();
+  // `embedded`: inside the scene editor – no title, no own save/reset buttons
+  let { device, lookName, embedded = false }: { device: Device; lookName: string; embedded?: boolean } = $props();
 
   let saver: ReturnType<typeof SaveDialog> | undefined = $state();
   let white = $state(50);
@@ -27,10 +28,12 @@
   const canSave = $derived(freePresetId(device.presets) > 0);
 </script>
 
-<header class="head">
-  <p class="eyebrow">{t('tune')}</p>
-  <p class="title">{lookName}</p>
-</header>
+{#if !embedded}
+  <header class="head">
+    <p class="eyebrow">{t('tune')}</p>
+    <p class="title">{lookName}</p>
+  </header>
+{/if}
 
 {#if ctl.sliders.length}
   <section class="section sliders" aria-label={t('tune')}>
@@ -101,12 +104,15 @@
   </div>
 </section>
 
+{#if !embedded}
 <div class="actions">
   <button class="chip" data-act="reset" onclick={() => device.resetLook()}><Icon name="undo" size={18} />{t('reset')}</button>
   {#if canSave}
     <button class="chip primary" data-act="savefav" onclick={() => saver?.open(true)}><Icon name="star" size={18} />{t('saveFav')}</button>
   {/if}
 </div>
+
+{/if}
 
 <SaveDialog bind:this={saver} {device} />
 

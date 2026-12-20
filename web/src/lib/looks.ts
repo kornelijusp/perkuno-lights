@@ -1,5 +1,5 @@
 import type { Presets } from './wled/types';
-import { EFFECTS, SCENES, presetList } from './catalog';
+import { EFFECTS, SCENES, inSeason, presetList } from './catalog';
 
 /** One selectable look in a list or among the favourites. `key` = p:<preset id> | s:<scene id> | e:<WLED effect name>. */
 export interface LookItem {
@@ -11,8 +11,11 @@ export interface LookItem {
   presetId?: number;
 }
 
-export function sceneItems(effectNames: string[], withSound: boolean, lang: 'lt' | 'en'): LookItem[] {
-  return SCENES.filter((s) => (withSound || !s.sound) && effectNames.includes(s.fx)).map((s) => ({
+export function sceneItems(effectNames: string[], withSound: boolean, lang: 'lt' | 'en', date = new Date()): LookItem[] {
+  const list = SCENES.filter((s) => (withSound || !s.sound) && effectNames.includes(s.fx));
+  // the holiday or season of today comes first, then the everyday scenes, then the other holidays
+  const rank = (s: (typeof SCENES)[number]) => (inSeason(s, date) ? 0 : s.season ? 2 : 1);
+  return list.map((s, i) => ({ s, i })).sort((a, b) => rank(a.s) - rank(b.s) || a.i - b.i).map(({ s }) => s).map((s) => ({
     key: `s:${s.id}`,
     name: lang === 'lt' ? s.lt : s.en,
     icon: s.icon,

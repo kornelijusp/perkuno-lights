@@ -96,3 +96,27 @@ describe('WledClient', () => {
     await expect(c.getAll()).rejects.toThrow('HTTP 401');
   });
 });
+
+describe('locked decoration (session parameter)', () => {
+  it('adds ?ps= to requests and the socket, signs in again once on 401', async () => {
+    let ps = 'old';
+    const urls: string[] = [];
+    const f = async (u: string) => {
+      urls.push(u);
+      return u.includes('ps=new') ? new Response('{"on":true}') : new Response('{"error":"locked"}', { status: 401 });
+    };
+    let relogins = 0;
+    const c = new WledClient('http://10.0.0.5', { fetch: f, query: () => 'ps=' + ps, onUnauthorized: async () => ((relogins++), (ps = 'new'), true) });
+    expect(await c.getJson('/json/state')).toEqual({ on: true });
+    expect(urls).toEqual(['http://10.0.0.5/json/state?ps=old', 'http://10.0.0.5/json/state?ps=new']);
+    expect(relogins).toBe(1);
+    expect(c.url('/perkuno/x?a=1')).toBe('http://10.0.0.5/perkuno/x?a=1&ps=new');
+    const opened: string[] = [];
+    class FakeWs { readyState = 0; onopen = null; onclose = null; onerror = null; onmessage = null; constructor(u: string) { opened.push(u); } send() {} close() {} }
+    new WledClient('http://10.0.0.5', { WebSocket: FakeWs as never, query: () => 'ps=new', location: { protocol: 'http:', host: 'x' } }).connect(() => {}, () => {});
+    expect(opened).toEqual(['ws://10.0.0.5/ws?ps=new']);
+    // no session option: nothing added, 401 is an error
+    const plain = new WledClient('http://10.0.0.5', { fetch: f });
+    await expect(plain.getJson('/json/state')).rejects.toThrow('HTTP 401');
+  });
+});

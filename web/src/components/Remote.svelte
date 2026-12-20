@@ -1,17 +1,23 @@
 <script lang="ts">
-  import qrcode from 'qrcode-generator';
   import type { Device } from '../lib/device.svelte';
-  import { pairLink } from '../lib/remote';
   import { t } from '../lib/i18n';
 
-  let { device }: { device: Device } = $props();
+  interface Phone {
+    signedIn: boolean;
+    signIn: () => void;
+    linked: boolean;
+    state: 'idle' | 'busy' | 'failed';
+    link: () => void;
+    switched: (on: boolean) => void;
+    unlinked: () => void;
+  }
+  // `phone` is set inside the phone app: it links the signed-in account itself. On the decoration's own page
+  // (browser) there is nothing to link – it explains how to do it in the app (the old QR/phone-token way is retired).
+  let { device, phone = null }: { device: Device; phone?: Phone | null } = $props();
 
   const r = $derived(device.info?.perkuno?.remote);
   let busy = $state(false);
   let dialog: HTMLDialogElement | undefined = $state();
-  let pairing = $state<'idle' | 'wait' | 'shown' | 'failed'>('idle');
-  let link = $state('');
-  let left = $state(0); // minutes the code stays valid
 
   // While the switch is on but the link is not up yet, keep reading the status.
   $effect(() => {
@@ -20,48 +26,17 @@
     return () => clearInterval(id);
   });
 
-  const qr = $derived.by(() => {
-    if (!link) return null;
-    const q = qrcode(0, 'M');
-    q.addData(link);
-    q.make();
-    const n = q.getModuleCount();
-    let d = '';
-    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += `M${x} ${y}h1v1h-1z`;
-    return { n, d };
-  });
-
   async function toggle() {
     busy = true;
-    await device.setRemote(!r?.on);
+    const on = !r?.on;
+    if (await device.setRemote(on)) phone?.switched(on);
     busy = false;
-  }
-
-  async function pair() {
-    pairing = 'wait';
-    link = '';
-    dialog?.showModal();
-    const code = await device.requestPair();
-    const now = device.info?.perkuno?.remote;
-    if (!code || !now?.link) {
-      pairing = 'failed';
-      return;
-    }
-    link = pairLink(now.link, code);
-    left = Math.max(1, Math.round((now.ttl ?? 600) / 60));
-    pairing = 'shown';
-  }
-
-  function closed() {
-    pairing = 'idle';
-    link = ''; // the code is not kept on screen or in memory longer than needed
-    void device.refreshInfo(); // the number of linked phones may have changed
   }
 
   async function unlink() {
     if (!confirm(t('unlinkAsk'))) return;
     busy = true;
-    await device.unlinkAll();
+    if (await device.unlinkAll()) phone?.unlinked();
     busy = false;
   }
 </script>
@@ -77,35 +52,46 @@
     {#if !r.on}
       <p class="note">{t('remoteDesc')}</p>
     {:else}
+      {#if phone}
+        <p class="note" role="status" data-phone={!phone.signedIn ? 'signed-out' : phone.linked ? 'linked' : phone.state}>
+          {!phone.signedIn ? t('aNeedAccount') : phone.linked ? t('aLinked') : phone.state === 'busy' ? t('aLinking') : phone.state === 'failed' ? t('aLinkFail') : ''}
+        </p>
+      {/if}
       <div class="acts">
-        <button class="chip primary" data-act="pair" disabled={busy || !r.conn} onclick={pair}>{t('pairBtn')}</button>
+        {#if phone && !phone.signedIn}
+          <button class="chip primary" data-act="sign-in" onclick={phone.signIn}>{t('aSignIn')}</button>
+        {:else if phone && !phone.linked}
+          <button class="chip primary" data-act="link-this" disabled={busy || !r.conn || phone.state === 'busy'} onclick={phone.link}>{t('aLinkThis')}</button>
+        {:else if !phone}
+          <button class="chip primary" data-act="link-account" onclick={() => dialog?.showModal()}>{t('aLinkThis')}</button>
+        {/if}
         {#if r.phones > 0}<button class="chip" data-act="unlink" disabled={busy} onclick={unlink}>{t('unlinkAll')}</button>{/if}
       </div>
     {/if}
   </section>
 {/if}
 
-<dialog bind:this={dialog} aria-labelledby="pair-h" onclose={closed}>
+<dialog bind:this={dialog} aria-labelledby="la-h" data-sheet="link-account" onclick={(e) => e.target === dialog && dialog?.close()}>
   <div class="box">
-    <h3 id="pair-h">{t('pairBtn')}</h3>
-    {#if pairing === 'wait'}
-      <p class="note" role="status">{t('pairWait')}</p>
-    {:else if pairing === 'failed'}
-      <p class="err" role="alert">{t('pairFail')}</p>
-    {:else if pairing === 'shown' && qr}
-      <a class="chip primary go" data-act="pair-open" href={link} target="_blank" rel="noopener noreferrer">{t('pairThis')}</a>
-      <p class="note">{t('pairAfter')}</p>
-      <p class="note">{t('pairOther')}</p>
-      <svg class="qr" viewBox="-2 -2 {qr.n + 4} {qr.n + 4}" role="img" aria-label="QR" shape-rendering="crispEdges">
-        <rect x="-2" y="-2" width={qr.n + 4} height={qr.n + 4} fill="#fff" /><path d={qr.d} fill="#000" />
-      </svg>
-      <p class="note">{t('pairExpires', { m: left })} {t('pairWarn')}</p>
-    {/if}
-    <div class="actions"><button class="chip" data-act="pair-close" onclick={() => dialog?.close()}>{t('close')}</button></div>
+    <h3 id="la-h">{t('aLinkThis')}</h3>
+    <ol class="steps">
+      <li>{t('laStep1')}</li>
+      <li>{t('laStep2')}</li>
+      <li>{t('laStep3')}</li>
+    </ol>
+    <p class="note">{t('laFamily')}</p>
+    <div class="actions"><button class="chip" data-act="link-account-close" onclick={() => dialog?.close()}>{t('close')}</button></div>
   </div>
 </dialog>
 
 <style>
+  .steps {
+    margin: 0;
+    padding-left: 1.3em;
+    display: grid;
+    gap: var(--s2);
+    line-height: 1.45;
+  }
   .remote {
     display: grid;
     gap: var(--s3);
@@ -133,11 +119,6 @@
     color: var(--muted);
     font-size: 0.86rem;
   }
-  .err {
-    margin: 0;
-    color: var(--danger);
-    font-size: 0.92rem;
-  }
   .acts {
     display: flex;
     flex-wrap: wrap;
@@ -146,14 +127,6 @@
   .box {
     display: grid;
     gap: var(--s4);
-  }
-  .go {
-    justify-content: center;
-    text-decoration: none;
-  }
-  .qr {
-    width: min(100%, 220px);
-    justify-self: center;
   }
   .actions {
     display: flex;

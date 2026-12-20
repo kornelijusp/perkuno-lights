@@ -26,28 +26,48 @@ export function pairLink(link: string, code: string): string {
 export type ClaimResult = 'ok' | 'code' | 'full' | 'failed';
 
 export class RemoteSession {
-  token: string | null;
   /** Called when the relay no longer knows this phone (unlinked at home, factory reset). */
   onAuthLost: () => void = () => {};
 
   constructor(
     private store: Store | undefined = safeStorage(),
     private f: FetchLike = (i, init) => fetch(i, init),
+    /**
+     * The app is not served by the relay: it names the relay. With `account` the phone uses the signed-in account
+     * and names the decoration; the relay lets it through only if that decoration is linked to the account.
+     */
+    private at: { origin: string; key: string; account?: { token: () => string | null; device: string } } = { origin: '', key: TOKEN_KEY },
   ) {
-    this.token = store?.getItem(TOKEN_KEY) ?? null;
+    this._token = at.account ? null : (store?.getItem(at.key) ?? null);
+  }
+
+  private _token: string | null;
+  get token(): string | null {
+    return this.at.account ? this.at.account.token() : this._token;
+  }
+  set token(v: string | null) {
+    this._token = v;
+  }
+  /** The decoration this session names (account mode only). */
+  get device(): string | undefined {
+    return this.at.account?.device;
+  }
+
+  get origin(): string {
+    return this.at.origin;
   }
 
   /** Exchanges the one-time code for this phone's token. */
   async claim(code: string, label = ''): Promise<ClaimResult> {
     try {
-      const r = await this.f('/api/claim', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, label }) });
+      const r = await this.f(this.at.origin + '/api/claim', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, label }) });
       if (r.status === 403) return 'code';
       if (r.status === 409) return 'full';
       if (!r.ok) return 'failed';
       const body = (await r.json()) as { token?: string };
       if (!body.token) return 'failed';
       this.token = body.token;
-      this.store?.setItem(TOKEN_KEY, body.token);
+      this.store?.setItem(this.at.key, body.token);
       return 'ok';
     } catch {
       return 'failed';
@@ -56,7 +76,7 @@ export class RemoteSession {
 
   forget(): void {
     this.token = null;
-    this.store?.removeItem(TOKEN_KEY);
+    this.store?.removeItem(this.at.key);
   }
 
   /** Removes this phone's access on the relay, then locally. */
@@ -71,10 +91,12 @@ export class RemoteSession {
 
   /** fetch that adds the token to relay calls only – never to other hosts (firmware download from GitHub). */
   fetch: FetchLike = async (input, init = {}) => {
-    if (!input.startsWith('/api/') || !this.token) return this.f(input, init);
+    if (!input.startsWith('/api/')) return this.f(input, init);
+    if (!this.token) return this.f(this.at.origin + input, init);
     const headers = new Headers(init.headers);
     headers.set('Authorization', `Bearer ${this.token}`);
-    const r = await this.f(input, { ...init, headers });
+    if (this.device) headers.set('X-Device', this.device);
+    const r = await this.f(this.at.origin + input, { ...init, headers });
     if (r.status === 401) this.onAuthLost();
     return r;
   };
@@ -94,8 +116,8 @@ export class RemoteClient extends WledClient {
     super('/api/d', {
       ...opts,
       fetch: session.fetch,
-      wsUrl: (loc) => `${loc.protocol === 'https:' ? 'wss' : 'ws'}://${loc.host}/api/ws`,
-      wsHello: () => JSON.stringify({ token: session.token }),
+      wsUrl: (loc) => (session.origin ? session.origin.replace(/^http/i, 'ws') : `${loc.protocol === 'https:' ? 'wss' : 'ws'}://${loc.host}`) + '/api/ws',
+      wsHello: () => JSON.stringify(session.device ? { token: session.token, device: session.device } : { token: session.token }),
       onWsClose: (code) => code === 4401 && session.onAuthLost(),
     });
   }

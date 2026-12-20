@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
   import SaveDialog from './SaveDialog.svelte';
+  import SceneEditor from './SceneEditor.svelte';
   import type { Device } from '../lib/device.svelte';
   import { freePresetId } from '../lib/catalog';
   import { effectItems, gradient, presetItems, sceneItems, type LookItem } from '../lib/looks';
@@ -12,6 +13,7 @@
   let seg = $state<Seg>('scenes');
   let managing = $state(false);
   let saver: ReturnType<typeof SaveDialog> | undefined = $state();
+  let editor: ReturnType<typeof SceneEditor> | undefined = $state();
 
   const scenes = $derived(sceneItems(device.effects, device.hasSound, lang));
   const effects = $derived(effectItems(device.effects, device.hasSound, lang));
@@ -23,6 +25,13 @@
     { id: 'fx', label: t('effects') },
     { id: 'mine', label: t('mine') },
   ];
+
+  /** Own scene: change it. Ready scene or effect: show it, then make your own copy of it. */
+  function change(i: LookItem) {
+    if (i.presetId) return void editor?.edit(i.presetId);
+    device.applyKey(i.key);
+    setTimeout(() => editor?.create(seg === 'scenes' ? t('seCopyName', { n: i.name }) : ''), 300);
+  }
 
   function remove(i: LookItem) {
     if (i.presetId && confirm(t('deleteAsk', { n: i.name }))) void device.deletePreset(i.presetId);
@@ -49,6 +58,9 @@
         </span>
         {#if i.stops.length}<span class="dot" style="background:{gradient(i.stops)}"></span>{/if}
       </button>
+      {#if !managing && (i.presetId || canSave)}
+        <button class="icon-btn" data-act="change" aria-label={`${i.presetId ? t('seEdit') : t('seMakeOwn')}: ${i.name}`} onclick={() => change(i)}><Icon name="pencil" size={20} /></button>
+      {/if}
       {#if managing}
         <button class="icon-btn del" aria-label={`${t('delete')}: ${i.name}`} onclick={() => remove(i)}><Icon name="trash" size={20} /></button>
       {:else}
@@ -66,11 +78,12 @@
   {#if seg === 'mine' && !mine.length}<p class="hint">{t('noMine')}</p>{/if}
 </div>
 
-{#if seg === 'mine' && canSave && !managing}
-  <button class="chip add" onclick={() => saver?.open()}><Icon name="plus" size={18} />{t('saveCurrent')}</button>
+{#if canSave && !managing}
+  <button class="chip add primary" data-act="new-scene" onclick={() => editor?.create()}><Icon name="plus" size={18} />{t('seNew')}</button>
 {/if}
 
 <SaveDialog bind:this={saver} {device} />
+<SceneEditor bind:this={editor} {device} />
 
 <style>
   .segs {

@@ -34,6 +34,8 @@ const SLIDER_KEYS: SliderKey[] = ['sx', 'ix', 'c1', 'c2', 'c3'];
 /** Live model of one WLED device. All writes are optimistic; the WebSocket echo reconciles. */
 export class Device {
   status = $state<Status>('loading');
+  /** "Only my account" is on and this page has no session (perkuno_lock.cpp answers 401). */
+  locked = $state(false);
   conn = $state<ConnStatus>('closed');
   state = $state<WledState | null>(null);
   info = $state<WledInfo | null>(null);
@@ -66,6 +68,7 @@ export class Device {
     this.client = c;
     this.base = base;
     this.status = 'loading';
+    this.locked = false;
     this.state = null;
     this.presets = {};
     this.nodes = [];
@@ -82,6 +85,7 @@ export class Device {
     } catch (e) {
       if (this.client !== c) return;
       console.warn('WLED unreachable', base || location.host, e);
+      this.locked = String(e).includes('HTTP 401');
       this.status = 'offline';
       return;
     }
@@ -130,6 +134,28 @@ export class Device {
       c.getJson<WledState>('/json/state')
         .then((st) => this.client === c && ((this.state = st), (this.status = 'ready')))
         .catch(() => this.client === c && (this.status = 'offline'));
+    }
+  }
+
+  /** Settings file of the decoration (timers, clock) – the schedule lives there. */
+  async getCfg<T = Record<string, unknown>>(): Promise<T | null> {
+    try {
+      return this.client ? await this.client.getJson<T>('/json/cfg') : null;
+    } catch {
+      return null;
+    }
+  }
+  async saveSchedule(cfgPatch: unknown, store: unknown[]): Promise<boolean> {
+    const c = this.client;
+    if (!c) return false;
+    try {
+      await c.postJson('/json/state', { perkuno: { store } });
+      await c.postJson('/json/cfg', cfgPatch);
+      await this.loadPresets();
+      return true;
+    } catch (e) {
+      console.warn('schedule', e);
+      return false;
     }
   }
 
@@ -307,13 +333,26 @@ export class Device {
     else void this.send({ nl: { on: false } });
   }
 
-  async savePreset(name: string): Promise<number> {
-    const id = freePresetId(this.presets);
+  /** Saves the current look as a scene: a new one, or over the scene `over` (editing one of the owner's own). */
+  async savePreset(name: string, over?: number): Promise<number> {
+    const id = over && over > 0 && over < 240 ? over : freePresetId(this.presets);
     if (id < 0 || !name.trim()) return -1;
     await this.send({ psave: id, n: name.trim().slice(0, 32), ib: true, sb: true });
     await new Promise((r) => setTimeout(r, 600)); // WLED writes presets.json asynchronously
     await this.loadPresets();
     return this.presets[String(id)]?.n ? id : -1;
+  }
+
+  /** What the scene editor puts back when the owner cancels. */
+  snapshot(): StatePatch | null {
+    const s = this.state;
+    const g = this.seg;
+    if (!s || !g) return null;
+    const keep = { fx: g.fx, pal: g.pal, sx: g.sx, ix: g.ix, c1: g.c1, c2: g.c2, c3: g.c3, rev: g.rev, col: $state.snapshot(g.col) };
+    return { on: s.on, bri: s.bri, seg: keep } as StatePatch;
+  }
+  restore(p: StatePatch | null): void {
+    if (p) void this.send(p);
   }
 
   async deletePreset(id: number): Promise<void> {
