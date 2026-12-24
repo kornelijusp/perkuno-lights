@@ -19,6 +19,8 @@
   const account = new Account(origin, localStorage);
   const sheet = systemSignIn();
   let signedIn = $state(!!account.session);
+  /** The account's list has been read at least once since the app started (or there is no account). */
+  let known = $state(!account.session);
   let email = $state(account.email);
   let linked = $state<Linked[]>([]);
   let saved = $state<Saved[]>(store.list());
@@ -39,22 +41,43 @@
   account.onChange = (s) => {
     signedIn = !!s;
     email = s?.email ?? null;
-    if (!s) linked = [];
+    if (!s) {
+      linked = [];
+      known = true;
+    }
   };
 
   const fresh = $derived(found.filter((f) => !saved.some((s) => s.id === f.id)));
   /** Decorations of the account this phone has not seen at home yet (a new phone): reachable away only. */
   const remoteOnly = $derived(linked.filter((l) => !saved.some((s) => s.rid === l.id)));
   const inAccount = (d: Saved) => !!d.rid && linked.some((l) => l.id === d.rid);
+  /** Reading the account when the app starts: the home screen does not wait for it (the internet may be down). */
+  let firstRead: Promise<void> = Promise.resolve();
 
   async function refreshAccount() {
     if (!account.session) return;
     const list = await account.devices();
     if (list) {
       linked = list;
+      known = true;
       adopt();
     }
   }
+
+  /** Can this decoration be reached through the relay? Reads the account's list again when it is not in it. */
+  async function canAway(d: Saved): Promise<boolean> {
+    if (!signedIn || !d.rid) return false;
+    if (!known) await firstRead;
+    if (!inAccount(d)) await refreshAccount();
+    return signedIn && inAccount(d);
+  }
+
+  const remoteSession = (rid: string) =>
+    new RemoteSession(localStorage, (i, init) => fetch(i, init), {
+      origin,
+      key: '',
+      account: { token: account.token, ready: () => account.ready(), renew: () => account.renew(), signedIn: () => !!account.session, unlink: (id) => account.unlink(id), device: rid },
+    });
 
   /** A decoration shared with this account and seen here at home (same MAC) is remembered with its relay id. */
   function adopt() {
@@ -68,13 +91,16 @@
   // "Only my account": sessions with locked decorations at home, kept while the app runs (never stored).
   const lockSessions = new Map<string, string>();
   function localFor(d: Saved): AppLink['local'] {
-    const key = () => linked.find((l) => l.id === d.rid)?.key;
-    if (!key() && !lockSessions.has(d.id)) return null;
+    const key = () => linked.find((l) => l.id === d.rid || (!!l.mac && l.mac === d.id))?.key;
+    // signed out there is no key to sign in with; signed in it may still come (the list is being read, or the owner locks
+    // the decoration while this page is open)
+    if (!signedIn && !lockSessions.has(d.id)) return null;
     const base = `http://${d.ip}`;
     return {
       query: () => (lockSessions.has(d.id) ? 'ps=' + lockSessions.get(d.id) : ''),
       relogin: async () => {
         lockSessions.delete(d.id);
+        if (!key() && !known) await firstRead;
         let k = key();
         let s = k ? await localLogin(base, k) : null;
         if (!s) {
@@ -127,31 +153,77 @@
     };
   }
 
-  async function search(): Promise<Found[]> {
-    if (searching) return found;
+  /** On or off, as each reachable decoration said last: the switch in the list. */
+  let states = $state<Record<string, boolean>>({});
+  async function readState(d: Saved) {
+    try {
+      const st = await clientFor(d)?.getJson<{ on?: boolean }>('/json/state');
+      if (typeof st?.on === 'boolean') states[d.id] = st.on;
+      else delete states[d.id];
+    } catch {
+      delete states[d.id];
+    }
+  }
+
+  let searchRun: Promise<Found[]> | null = null;
+  const search = () => (searchRun ??= look().finally(() => (searchRun = null)));
+  /** The remembered addresses are asked at once, the network is browsed meanwhile; every answer is shown as it comes. */
+  async function look(): Promise<Found[]> {
     searching = true;
+    const seen: Found[] = [];
+    const asked = new Set<string>();
+    const ask = async (ip: string) => {
+      if (!ip || asked.has(ip)) return;
+      asked.add(ip);
+      const f = await probe(ip);
+      if (!f || seen.some((x) => x.id === f.id)) return;
+      seen.push(f);
+      found = [...found.filter((x) => x.id !== f.id), f];
+      adopt();
+      const s = saved.find((x) => x.id === f.id);
+      if (s && !view) void readState(s);
+    };
+    const remembered = Promise.all(saved.map((s) => ask(s.ip)));
     const r = await scan();
     denied = r.denied;
-    const ips = [...new Set([...r.ips, ...saved.map((s) => s.ip).filter(Boolean)])];
-    const list = (await Promise.all(ips.map((ip) => probe(ip)))).filter((x): x is Found => !!x);
-    found = list.filter((x, i) => list.findIndex((y) => y.id === x.id) === i);
-    adopt();
+    await Promise.all([remembered, ...r.ips.map(ask)]);
+    found = seen; // whatever did not answer this time is not here any more
     searching = false;
+    // those not at home answer through the relay
+    if (!view) for (const d of everything()) if (!seen.some((f) => f.id === d.id)) void readState(d);
     return found;
   }
 
+  /** The screen last shown for the open decoration (App.svelte), kept when only the way to it changes. */
+  let lastTab = { id: '', tab: 'home' };
   function show(d: Saved, away: boolean) {
     const rid = d.rid;
+    if (lastTab.id !== d.id) lastTab = { id: d.id, tab: 'home' };
+    const now = () => saved.find((x) => x.id === d.id) ?? d;
     const link: AppLink = {
-      session: away && rid ? new RemoteSession(localStorage, (i, init) => fetch(i, init), { origin, key: '', account: { token: account.token, device: rid } }) : null,
+      name: d.name,
+      email,
+      session: away && rid ? remoteSession(rid) : null,
       base: away ? '' : `http://${d.ip}`,
       list: () => close(),
       signedIn,
       signIn: () => {
+        backTo = d.id;
         view = null;
         screen = 'account';
       },
-      linked: inAccount(d),
+      get linked() {
+        return inAccount(now());
+      },
+      get known() {
+        return known;
+      },
+      get tab() {
+        return lastTab.tab;
+      },
+      set tab(v) {
+        lastTab.tab = v;
+      },
       auto: () => !store.list().find((x) => x.id === d.id)?.noauto,
       pair: async (code) => {
         const r = await account.link(code);
@@ -204,6 +276,9 @@
   async function open(id: string, quiet = false, force = false) {
     const d = store.list().find((x) => x.id === id) ?? remoteEntry(id);
     if (!d) return;
+    // a window is open over a page that works (scene editor, firmware update, sharing): do not pull it away; the
+    // next re-check comes by itself
+    if (quiet && !force && document.querySelector('dialog[open]')) return;
     if (opening) {
       // only ever a background re-check: taps are disabled while opening, and a late re-check must not reopen a
       // page the owner has left in the meantime
@@ -213,9 +288,7 @@
     opening = id;
     unreachable = null;
     const startNav = nav;
-    // the account list may still be loading (cold start, network just changed): the relay route needs it
-    if (signedIn && d.rid && !inAccount(d)) await refreshAccount();
-    const r = await route(d, found, signedIn && inAccount(d));
+    const r = await route(d, found, () => canAway(d));
     opening = null;
     // the owner went back to the list meanwhile, or this is a background re-check of a page no longer shown
     if (startNav !== nav || (quiet && view?.id !== id)) {
@@ -240,7 +313,11 @@
       if (startNav !== nav) return;
       if (!quiet || again || view?.link.session || view?.id !== id) show({ ...d, ip: r.ip, name }, false);
     } else if (r.via === 'away') {
-      if (again || view?.id !== id || !view.link.session) show(d, true);
+      if (again || view?.id !== id || !view.link.session) {
+        show(d, true);
+        // at home with a slow Wi-Fi the relay may have won: look for the direct way soon, not only every 20 s
+        setTimeout(() => view?.id === id && view.link.session && document.visibilityState === 'visible' && void open(id, true), 4000);
+      }
     } else if (!quiet) {
       view = null;
       unreachable = id;
@@ -265,7 +342,7 @@
     }
     const l = linked.find((x) => x.id === d.rid);
     if (!signedIn || !l?.online) return null;
-    return new RemoteClient(new RemoteSession(localStorage, (i, init) => fetch(i, init), { origin, key: '', account: { token: account.token, device: l.id } }));
+    return new RemoteClient(remoteSession(l.id));
   }
 
   /** All (or one room's) decorations on or off with one tap. */
@@ -274,10 +351,32 @@
     powering = true;
     powerMsg = null;
     const results = await Promise.all(
-      list.map((d) => clientFor(d)?.postJson('/json/state', { on }).then(() => true, () => false) ?? Promise.resolve(false)),
+      list.map(async (d) => {
+        try {
+          const c = clientFor(d);
+          if (!c) return false;
+          await c.postJson('/json/state', { on });
+          states[d.id] = on;
+          return true;
+        } catch {
+          return false;
+        }
+      }),
     );
     powerMsg = t(on ? 'pwOnDone' : 'pwOffDone', { n: results.filter(Boolean).length, m: list.length });
     powering = false;
+  }
+  /** One decoration, from the list. */
+  async function toggle(d: Saved) {
+    const on = !states[d.id];
+    powerMsg = null;
+    states[d.id] = on; // at once under the finger
+    try {
+      await clientFor(d)!.postJson('/json/state', { on });
+    } catch {
+      powerMsg = t('sendFailed');
+      void readState(d);
+    }
   }
   const everything = () => [...saved, ...remoteOnly.map((l) => remoteEntry('r:' + l.id)).filter((x): x is Saved => !!x)];
 
@@ -304,7 +403,20 @@
     await open(f.id);
   }
 
+  /** The decoration from which the owner went to sign in: opened again right after. */
+  let backTo: string | null = null;
+  async function accountDone() {
+    const id = backTo;
+    backTo = null;
+    if (!id || !signedIn) return close();
+    nav++;
+    screen = 'list';
+    await refreshAccount(); // with it comes the key of a locked decoration
+    if (!view && screen === 'list') await open(id);
+  }
+
   function close() {
+    backTo = null;
     nav++; // an opening still in progress must not bring the page back
     view = null;
     screen = 'list';
@@ -314,21 +426,41 @@
     void refreshAccount();
   }
 
+  /** Android's back button (MainActivity.java): closes what is on top. False = nothing to close, the app goes to the background. */
+  function back(): boolean {
+    const top = [...document.querySelectorAll('dialog')].filter((d) => d.open).at(-1);
+    if (top) {
+      // the same event as Esc: the scene editor puts the light back, a running firmware update refuses to close
+      if (top.dispatchEvent(new Event('cancel', { cancelable: true }))) top.close();
+    } else if (view) close();
+    else if (screen === 'account') close();
+    else return false;
+    return true;
+  }
+
   onMount(() => {
+    (window as unknown as { perkunoBack?: () => boolean }).perkunoBack = back;
     const first = store.current;
+    // The account is read in the background: a decoration at home must open even when the internet does not work.
+    if (account.session) firstRead = account.ready().then(refreshAccount).finally(() => (known = true));
     void (async () => {
-      await account.ready();
-      await refreshAccount();
+      if (first?.startsWith('r:')) await firstRead;
       if (first) await open(first);
       const list = await search();
+      await firstRead;
       // A new owner with one decoration: nothing to choose from.
-      if (!view && !store.list().length && !linked.length && list.length === 1) await add(list[0].ip);
+      if (!view && screen === 'list' && !store.list().length && !linked.length && list.length === 1) await add(list[0].ip);
     })();
     // Back at home (or the app is opened again): prefer the direct way; away from home: fall back to the relay.
     const again = () => {
       if (document.visibilityState !== 'visible') return;
       void account.ready();
       if (view) void open(view.id, true);
+      else if (screen === 'list') {
+        // the list may be hours old
+        void refreshAccount();
+        void search();
+      }
     };
     // away: every 20 s look whether the phone is home again (direct is faster and works without internet)
     const timer = setInterval(() => view?.link.session && again(), 20000);
@@ -357,7 +489,7 @@
     <App app={view.link} />
   {/key}
 {:else if screen === 'account'}
-  <AccountScreen {account} privacy={origin + '/privatumas.html'} done={() => close()} oauth={sheet ? (p) => account.oauth(p, sheet) : null} />
+  <AccountScreen {account} privacy={origin + '/privatumas.html'} done={() => void accountDone()} oauth={sheet ? (p) => account.oauth(p, sheet) : null} />
 {:else}
   <div class="shell" data-shell={searching ? 'searching' : 'idle'} data-signed={signedIn ? 'in' : 'out'}>
     <header>
@@ -377,6 +509,11 @@
         <button class="chip arrange" class:primary={editing} data-act="arrange" aria-pressed={editing} onclick={() => (editing = !editing)}>{editing ? t('pwDone') : t('pwArrange')}</button>
       </div>
     {/if}
+    {#snippet sw(d: Saved)}
+      {#if d.id in states && !editing}
+        <button class="pw" data-power={d.id} aria-pressed={states[d.id]} aria-label={`${states[d.id] ? t('turnOff') : t('turnOn')}: ${d.name}`} onclick={() => toggle(d)}><Icon name="power" size={20} /></button>
+      {/if}
+    {/snippet}
     {#if powerMsg}<p class="note" role="status" data-power-msg>{powerMsg}</p>{/if}
 
     {#each groups as g (g.room)}
@@ -396,9 +533,10 @@
               <span class="ic"><Icon name={home || away ? 'sparkle' : 'offline'} size={20} /></span>
               <span class="nm">
                 {d.name}
-                <small>{opening === d.id ? t('aOpening') : home ? (found.find((f) => f.id === d.id)?.locked ? t('lockedBadge') : t('aHome')) : away ? t('rBadge') : searching ? '' : t('offline')}</small>
+                <small>{opening === d.id ? t('aOpening') : home ? (found.find((f) => f.id === d.id)?.locked ? t('lockedBadge') : t('aHome')) : away && linked.find((l) => l.id === d.rid)?.online ? t('rBadge') : searching ? '' : t('offline')}</small>
               </span>
             </button>
+            {@render sw(d)}
           </div>
           {#if editing}
             <div class="edit" data-edit={d.id}>
@@ -424,6 +562,7 @@
               <span class="ic"><Icon name={l.online ? 'sparkle' : 'offline'} size={20} /></span>
               <span class="nm">{l.name || 'Perkuno'}<small>{opening === 'r:' + l.id ? t('aOpening') : l.online ? t('rBadge') : t('offline')}</small></span>
             </button>
+            {@render sw({ id: 'r:' + l.id, name: l.name || 'Perkuno', ip: '', rid: l.id })}
           </div>
           {#if unreachable === 'r:' + l.id}<p class="note" role="alert">{t('offline')}</p>{/if}
         {/each}
@@ -577,6 +716,24 @@
     color: var(--text);
     font: inherit;
     padding: 0 var(--s2);
+  }
+  .pw {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    display: grid;
+    place-items: center;
+    border: 1.5px solid var(--line);
+    border-radius: 50%;
+    color: var(--muted);
+    transition:
+      background 0.2s,
+      color 0.2s;
+  }
+  .pw[aria-pressed='true'] {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: var(--ink-on);
   }
   .spinner {
     width: 18px;

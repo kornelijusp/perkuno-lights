@@ -1,6 +1,5 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
-  import SaveDialog from './SaveDialog.svelte';
   import SceneEditor from './SceneEditor.svelte';
   import type { Device } from '../lib/device.svelte';
   import { SCENE_GROUPS, freePresetId } from '../lib/catalog';
@@ -12,7 +11,6 @@
   type Seg = 'scenes' | 'fx' | 'mine';
   let seg = $state<Seg>('scenes');
   let managing = $state(false);
-  let saver: ReturnType<typeof SaveDialog> | undefined = $state();
   let editor: ReturnType<typeof SceneEditor> | undefined = $state();
 
   // ready scenes the owner hid on this phone/browser (they can be shown again)
@@ -74,8 +72,10 @@
   /** Own scene: change it. Ready scene or effect: show it, then make your own copy of it. */
   function change(i: LookItem) {
     if (i.presetId) return void editor?.edit(i.presetId);
+    const was = device.snapshot();
+    const name = seg === 'scenes' ? t('seCopyName', { n: i.name }) : '';
     device.applyKey(i.key);
-    setTimeout(() => editor?.create(seg === 'scenes' ? t('seCopyName', { n: i.name }) : ''), 300);
+    setTimeout(() => editor?.create(name, was), 300);
   }
 
   function remove(i: LookItem) {
@@ -154,7 +154,6 @@
   <button class="chip add primary" data-act="new-scene" onclick={() => editor?.create()}><Icon name="plus" size={18} />{t('seNew')}</button>
 {/if}
 
-<SaveDialog bind:this={saver} {device} />
 <SceneEditor bind:this={editor} {device} />
 
 <style>

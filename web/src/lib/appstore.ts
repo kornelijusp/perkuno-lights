@@ -133,26 +133,46 @@ export async function probe(ip: string, f: FetchLike = fetch, timeoutMs = 2500):
 
 export type Route = { via: 'home'; ip: string; name: string; locked?: boolean } | { via: 'away' } | { via: 'none' };
 
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** The first of the addresses where this very decoration answers; the others are not waited for. */
+function firstHome(d: Saved, ips: string[], f: FetchLike, timeoutMs: number): Promise<Extract<Route, { via: 'home' }> | null> {
+  return new Promise((resolve) => {
+    let left = ips.length;
+    if (!left) resolve(null);
+    for (const ip of ips)
+      void probe(ip, f, timeoutMs).then((p) => {
+        if (p && p.id === d.id) resolve({ via: 'home', ip, name: p.name || d.name, ...(p.locked ? { locked: true } : {}) });
+        else if (--left === 0) resolve(null);
+      });
+  });
+}
+
 /**
  * How to reach a saved decoration now. The address is trusted only if the decoration there has the saved MAC:
  * on another network the same address may belong to someone else's device.
+ *
+ * `canAway`: does the signed-in account have this decoration (control through the relay is possible)? Asked only when it
+ * is needed, so a decoration at home opens without waiting for the internet. On mobile data a home address usually gives
+ * no answer at all, so after `quickMs` the relay is chosen (the app looks for the direct way again a little later).
  */
-/** `canAway`: the signed-in account has this decoration (control through the relay is possible). */
-export async function route(d: Saved, found: Found[], canAway: boolean, f: FetchLike = fetch, timeoutMs = 3500): Promise<Route> {
+export async function route(
+  d: Saved,
+  found: Found[],
+  canAway: boolean | (() => Promise<boolean>),
+  f: FetchLike = fetch,
+  timeoutMs = 3500,
+  quickMs = 1500,
+): Promise<Route> {
   const seen = found.find((x) => x.id === d.id);
   const ips = [...new Set([seen?.ip, d.ip].filter((x): x is string => !!x))];
-  // both addresses at once (the old one may hang until the timeout), and one more try: right after the phone joins the
-  // Wi-Fi the first local request often fails while the network settles
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const answers = await Promise.all(ips.map((ip) => probe(ip, f, timeoutMs)));
-    const i = answers.findIndex((p) => p && p.id === d.id);
-    if (i >= 0) {
-      const p = answers[i]!;
-      return { via: 'home', ip: ips[i], name: p.name || d.name, ...(p.locked ? { locked: true } : {}) };
-    }
-    if (!ips.length) break;
-  }
-  return canAway ? { via: 'away' } : { via: 'none' };
+  let home: Route | null = null;
+  // one more try: right after the phone joins the Wi-Fi the first local request often fails while the network settles
+  const looking = (async () => (home = (await firstHome(d, ips, f, timeoutMs)) ?? (ips.length ? await firstHome(d, ips, f, timeoutMs) : null)))();
+  await Promise.race([looking, wait(quickMs)]);
+  if (home) return home;
+  if (typeof canAway === 'function' ? await canAway() : canAway) return home ?? { via: 'away' };
+  return (await looking) ?? { via: 'none' };
 }
 
 interface Bridge {

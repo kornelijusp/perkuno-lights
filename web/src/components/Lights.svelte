@@ -33,6 +33,8 @@
     const [N, K, C, ON, BRI, SP] = [n, kind, colors, on, bri, speed] as const;
     let raf = 0;
     const draw = (ms: number) => {
+      // half of the screen's frames: the glow looks the same, the phone stays cooler
+      if (last && ms - last < 30) return void (raf = requestAnimationFrame(draw));
       const dt = last ? Math.min(0.1, (ms - last) / 1000) : 0;
       last = ms;
       power = ON ? Math.min(N, power + dt * N * 2.2) : Math.max(0, power - dt * N * 3);
@@ -77,7 +79,8 @@
         ctx.arc(x, y, core * (0.62 + 0.3 * level + 0.25 * fl), 0, 6.2832);
         ctx.fill();
       }
-      const moving = !still && (ON || power > 0 || flare.some((v) => v > 0.01));
+      // a steady colour does not move: nothing to draw until it changes or a light is touched
+      const moving = !still && ((ON && K !== 'steady') || flare.some((v) => v > 0.01));
       if (moving || power !== (ON ? N : 0)) raf = requestAnimationFrame(draw);
       else last = 0;
     };

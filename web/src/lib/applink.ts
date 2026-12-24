@@ -2,6 +2,10 @@ import type { RemoteSession } from './remote';
 
 /** What the phone app (Shell.svelte) gives the control page for one decoration. */
 export interface AppLink {
+  /** The name this phone remembers: a locked decoration does not tell its own. */
+  name: string;
+  /** The signed-in account's e-mail, to say which account may not control a locked decoration. */
+  email: string | null;
   /** Null at home (direct), set away from home (through the relay with the account). */
   session: RemoteSession | null;
   /** Address of the decoration at home; unused away. */
@@ -12,8 +16,12 @@ export interface AppLink {
   signedIn: boolean;
   /** Opens the account screen. */
   signIn(): void;
-  /** The decoration is linked to the signed-in account. */
-  linked: boolean;
+  /** The decoration is linked to the signed-in account (changes while the page is open). */
+  readonly linked: boolean;
+  /** The account's list of decorations has been read (before that `linked` only means "not known yet"). */
+  readonly known: boolean;
+  /** The screen shown last for this decoration: kept when the way to it changes (Wi-Fi ↔ relay). */
+  tab: string;
   /** May the app link it to the account without being asked? */
   auto(): boolean;
   /** Links the decoration whose one-time code was read at home to the account. */

@@ -120,3 +120,118 @@ describe('locked decoration (session parameter)', () => {
     await expect(plain.getJson('/json/state')).rejects.toThrow('HTTP 401');
   });
 });
+
+describe('a command is never lost silently', () => {
+  const ok = () => new Response('{"success":true}', { status: 200 });
+  const setup = (fetch: (u: string, i?: RequestInit) => Promise<Response>) => {
+    vi.useFakeTimers();
+    const status: string[] = [];
+    const msgs: unknown[] = [];
+    const c = new WledClient('http://10.0.0.2', { fetch, WebSocket: FakeWs, location: loc });
+    c.connect((m) => msgs.push(m), (s) => status.push(s));
+    FakeWs.last!.open();
+    return { c, status, msgs, ws: FakeWs.last! };
+  };
+
+  it('no answer over the socket → the commands go out again as requests, in order, and a new socket is opened', async () => {
+    const posts: string[] = [];
+    const { c, ws, status } = setup(async (_u, i) => (posts.push(String(i?.body)), ok()));
+    await c.send({ on: false });
+    await c.send({ bri: 40 });
+    await vi.advanceTimersByTimeAsync(2600);
+    expect(posts).toEqual(['{"on":false}', '{"bri":40}']);
+    expect(FakeWs.last).not.toBe(ws);
+    expect(status).not.toContain('lost');
+    c.close();
+  });
+
+  it('an answer in time → nothing is repeated', async () => {
+    const posts: string[] = [];
+    const { c, ws } = setup(async (_u, i) => (posts.push(String(i?.body)), ok()));
+    await c.send({ on: false });
+    ws.onmessage!({ data: '{"state":{"on":false}}' });
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(posts).toEqual([]);
+    expect(FakeWs.last).toBe(ws);
+    c.close();
+  });
+
+  it('neither way works → "lost" is reported within seconds, not after the phone gives up on the socket', async () => {
+    const { c, status } = setup((_u, i) => new Promise((_, no) => i?.signal?.addEventListener('abort', () => no(new Error('aborted')))));
+    await c.send({ on: false });
+    await vi.advanceTimersByTimeAsync(7000);
+    expect(status).toContain('lost');
+    c.close();
+  });
+
+  it('busy decoration ({"error":3}) → the command is sent again, a few times at most', async () => {
+    const { c, ws, msgs } = setup(async () => ok());
+    await c.send({ on: false });
+    for (let i = 0; i < 8; i++) {
+      ws.onmessage!({ data: '{"error":3}' });
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    expect(ws.sent).toEqual(Array(5).fill('{"on":false}'));
+    expect(msgs).toEqual([]);
+    c.close();
+  });
+
+  it('requests have a time limit', async () => {
+    vi.useFakeTimers();
+    const c = new WledClient('http://10.0.0.2', { fetch: (_u, i) => new Promise((_, no) => i?.signal?.addEventListener('abort', () => no(new Error('aborted')))) });
+    const r = expect(c.postJson('/json/state', { on: true })).rejects.toThrow('aborted');
+    await vi.advanceTimersByTimeAsync(9100);
+    await r;
+  });
+});
+
+describe('socket life', () => {
+  it('back in front: reconnects at once instead of waiting up to 15 s, and leaves a lively socket alone', async () => {
+    vi.useFakeTimers();
+    const c = new WledClient('http://10.0.0.2', { WebSocket: FakeWs, location: loc });
+    c.connect(() => {}, () => {});
+    for (let i = 0; i < 5; i++) {
+      FakeWs.last!.close();
+      await vi.advanceTimersByTimeAsync(i < 4 ? 20000 : 10);
+    }
+    const waiting = FakeWs.last!;
+    c.wake();
+    expect(FakeWs.last).not.toBe(waiting);
+    const fresh = FakeWs.last!;
+    c.wake(); // still opening
+    fresh.open();
+    c.wake(); // just heard from
+    expect(FakeWs.last).toBe(fresh);
+    await vi.advanceTimersByTimeAsync(60000);
+    c.wake(); // silent for a minute (the phone slept): checked with a new socket
+    expect(FakeWs.last).not.toBe(fresh);
+    c.close();
+  });
+
+  it('a socket that neither opens nor fails is given up after 8 s', async () => {
+    vi.useFakeTimers();
+    const status: string[] = [];
+    const c = new WledClient('http://10.0.0.2', { WebSocket: FakeWs, location: loc });
+    c.connect(() => {}, (s) => status.push(s));
+    await vi.advanceTimersByTimeAsync(8100);
+    expect(status).toEqual(['connecting', 'closed']);
+    c.close();
+  });
+
+  it('waits for a sign-in message that has to be fetched first; commands go by request meanwhile', async () => {
+    let give = (_: string) => {};
+    const posts: string[] = [];
+    const c = new WledClient('', { WebSocket: FakeWs, location: loc, wsHello: () => new Promise<string>((r) => (give = r)), fetch: async (_u, i) => (posts.push(String(i?.body)), new Response('{}')) });
+    c.connect(() => {}, () => {});
+    const ws = FakeWs.last!;
+    ws.open();
+    await c.send({ on: true });
+    expect(ws.sent).toEqual([]);
+    expect(posts).toEqual(['{"on":true}']);
+    give('HELLO');
+    await Promise.resolve();
+    await c.send({ on: false });
+    expect(ws.sent).toEqual(['HELLO', '{"on":false}']);
+    c.close();
+  });
+});

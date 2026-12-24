@@ -1,6 +1,6 @@
 import { WledClient, type ConnStatus, type WsMessage } from './wled/client';
 import { applyPatch, mainSegIndex } from './wled/patch';
-import type { Presets, RGB, SegPatch, StatePatch, WledInfo, WledNode, WledState } from './wled/types';
+import type { Presets, RGB, SegPatch, StatePatch, WledInfo, WledNode, WledSnapshot, WledState } from './wled/types';
 import {
   DEFAULT_FAVS,
   SCENES,
@@ -9,11 +9,13 @@ import {
   fxDefaults,
   lookKey,
   parseFxData,
+  presetList,
   scenePatch,
   type SceneDef,
   type SliderKey,
 } from './catalog';
 import { whiteAt } from './color';
+import { listsKey, localStore, readLists, writeLists } from './lists';
 import { throttle } from './throttle';
 
 export type Status = 'loading' | 'ready' | 'offline';
@@ -30,6 +32,26 @@ export interface Peer {
 
 const FAV_FILE = '/fav.json';
 const SLIDER_KEYS: SliderKey[] = ['sx', 'ix', 'c1', 'c2', 'c3'];
+/** Longest favourites list kept (the decoration accepts a 2 KB file from outside the home). */
+const MAX_FAVS = 60;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** WLED keeps 32 bytes of a scene name and cuts the rest, even through the middle of a letter such as „ž“ (2 bytes). */
+export function fitName(name: string, bytes = 32): string {
+  const enc = new TextEncoder();
+  let out = '';
+  for (const ch of name.trim()) {
+    if (enc.encode(out + ch).length > bytes) break;
+    out += ch;
+  }
+  return out.trim();
+}
+
+/** What the scene editor puts back: the own scene that was on (if any), or the exact look. */
+export interface Before {
+  ps: number;
+  look: StatePatch;
+}
 
 /** Live model of one WLED device. All writes are optimistic; the WebSocket echo reconciles. */
 export class Device {
@@ -48,6 +70,8 @@ export class Device {
   favs = $state<string[]>(DEFAULT_FAVS);
   sendError = $state(false);
   base = $state('');
+  /** When the "off after…" timer ends (ms), from the time left the decoration reported. */
+  timerEnd = $state(0);
 
   private client: WledClient | null = null;
   private holdUntil = 0;
@@ -74,13 +98,16 @@ export class Device {
     this.nodes = [];
     this.peers = [];
     this.favs = DEFAULT_FAVS;
+    let known = false;
     try {
-      const all = await c.getAll();
+      const all = await this.fetchAll(c);
       if (this.client !== c) return;
-      this.state = all.state;
       this.info = all.info;
       this.effects = all.effects ?? [];
       this.palettes = all.palettes ?? [];
+      this.fxdata = all.fxdata ?? [];
+      known = !!all.fxdata;
+      this.setState(all.state);
       this.status = 'ready';
     } catch (e) {
       if (this.client !== c) return;
@@ -96,16 +123,40 @@ export class Device {
     // A busy controller occasionally returns a cut-off list; without it the tuning screen would guess the controls.
     const loadFx = (left: number): void => {
       c.getFxData()
-        .then((d) => this.client === c && (this.fxdata = d))
+        .then((d) => {
+          if (this.client !== c) return;
+          this.fxdata = d;
+          if (this.info) writeLists(localStore(), { key: listsKey(this.info), effects: [...this.effects], palettes: [...this.palettes], fxdata: d }, this.info);
+        })
         .catch((e) => {
           console.warn('fxdata', e);
           if (left > 0 && this.client === c) setTimeout(() => loadFx(left - 1), 1500);
         });
     };
-    loadFx(2);
-    this.loadPresets();
-    this.loadFavs();
-    this.loadPeers();
+    if (!known) loadFx(2);
+    void this.loadPresets();
+    void this.loadFavs();
+    void this.loadPeers();
+  }
+
+  /** State, info and the lists; the lists come from this phone when the decoration runs a build it already knows. */
+  private async fetchAll(c: WledClient): Promise<WledSnapshot & { fxdata?: string[] }> {
+    const lists = readLists(localStore());
+    if (!lists.length) return c.getAll();
+    const si = await c.getStateInfo();
+    const l = lists.find((x) => x.key === listsKey(si.info));
+    return l ? { ...si, effects: l.effects, palettes: l.palettes, fxdata: l.fxdata } : c.getAll();
+  }
+
+  /** State that came from the decoration (not a local guess): it also says how much time the timer has left. */
+  private setState(s: WledState): void {
+    this.state = s;
+    if (s.nl?.on) this.timerEnd = Date.now() + (s.nl.rem > 0 ? s.nl.rem : s.nl.dur * 60) * 1000;
+  }
+
+  /** The page is in front again (phone unlocked, app reopened). */
+  wake(): void {
+    this.client?.wake();
   }
 
   private onMessage(c: WledClient, m: WsMessage): void {
@@ -119,9 +170,9 @@ export class Device {
           const l = local.seg.find((x) => x.id === s.id);
           return l ? { ...s, sx: l.sx, ix: l.ix, c1: l.c1, c2: l.c2, c3: l.c3 } : s;
         });
-        this.state = { ...m.state, bri: local.bri, on: local.on, seg: segs };
+        this.setState({ ...m.state, bri: local.bri, on: local.on, seg: segs });
       } else {
-        this.state = m.state;
+        this.setState(m.state);
       }
       if (this.status !== 'ready') this.status = 'ready';
     }
@@ -129,21 +180,26 @@ export class Device {
 
   private onConn(c: WledClient, s: ConnStatus): void {
     if (this.client !== c) return;
-    this.conn = s;
+    this.conn = s === 'lost' ? 'closed' : s;
+    if (s === 'lost') this.status = 'offline';
     if (s === 'closed') {
       c.getJson<WledState>('/json/state')
-        .then((st) => this.client === c && ((this.state = st), (this.status = 'ready')))
+        .then((st) => this.client === c && (this.setState(st), (this.status = 'ready')))
         .catch(() => this.client === c && (this.status = 'offline'));
     }
   }
 
   /** Settings file of the decoration (timers, clock) – the schedule lives there. */
   async getCfg<T = Record<string, unknown>>(): Promise<T | null> {
-    try {
-      return this.client ? await this.client.getJson<T>('/json/cfg') : null;
-    } catch {
-      return null;
+    for (let i = 0; i < 3 && this.client; i++) {
+      if (i) await sleep(500);
+      try {
+        return await this.client.getJson<T>('/json/cfg');
+      } catch (e) {
+        console.warn('cfg', e);
+      }
     }
+    return null;
   }
   async saveSchedule(cfgPatch: unknown, store: unknown[]): Promise<boolean> {
     const c = this.client;
@@ -159,15 +215,24 @@ export class Device {
     }
   }
 
-  async loadPresets(): Promise<void> {
+  /** Reads the scene list. False = the list is not known (never save over it then). */
+  async loadPresets(tries = 3): Promise<boolean> {
     const c = this.client;
-    if (!c) return;
-    try {
-      const p = await c.getPresets();
-      if (this.client === c) this.presets = p;
-    } catch (e) {
-      console.warn('presets', e); // a fresh device has no presets.json yet
+    if (!c) return false;
+    for (let i = 0; i < tries; i++) {
+      if (i) await sleep(700); // a busy controller refuses or cuts an answer now and then
+      if (this.client !== c) return false;
+      try {
+        const p = await c.getPresets();
+        if (this.client !== c) return false;
+        this.presets = p;
+        return true;
+      } catch (e) {
+        if (String(e).includes('HTTP 404')) return true; // a fresh device has no presets.json yet
+        console.warn('presets', e);
+      }
     }
+    return false;
   }
 
   retry(): void {
@@ -329,61 +394,101 @@ export class Device {
   }
 
   setTimer(minutes: number): void {
-    if (minutes > 0) void this.send({ nl: { on: true, dur: Math.min(255, minutes), mode: 0, tbri: 0 } });
-    else void this.send({ nl: { on: false } });
+    if (minutes > 0) {
+      this.timerEnd = Date.now() + Math.min(255, minutes) * 60_000;
+      void this.send({ nl: { on: true, dur: Math.min(255, minutes), mode: 0, tbri: 0 } });
+    } else void this.send({ nl: { on: false } });
   }
 
   /** Saves the current look as a scene: a new one, or over the scene `over` (editing one of the owner's own). */
   async savePreset(name: string, over?: number): Promise<number> {
+    const n = fitName(name);
+    // Read the list right before choosing the place: another phone may have saved a scene meanwhile, or the list never
+    // loaded – a stale list would put the new scene over someone's own one.
+    if (!n || !(await this.loadPresets())) return -1;
     const id = over && over > 0 && over < 240 ? over : freePresetId(this.presets);
-    if (id < 0 || !name.trim()) return -1;
-    await this.send({ psave: id, n: name.trim().slice(0, 32), ib: true, sb: true });
-    await new Promise((r) => setTimeout(r, 600)); // WLED writes presets.json asynchronously
-    await this.loadPresets();
-    return this.presets[String(id)]?.n ? id : -1;
+    if (id < 0) return -1;
+    await this.send({ psave: id, n, ib: true, sb: true });
+    for (let i = 0; i < 3; i++) {
+      await sleep(600); // WLED writes presets.json asynchronously
+      if ((await this.loadPresets(1)) && this.presets[String(id)]?.n === n) return id;
+    }
+    return -1;
   }
 
   /** What the scene editor puts back when the owner cancels. */
-  snapshot(): StatePatch | null {
+  snapshot(): Before | null {
     const s = this.state;
     const g = this.seg;
     if (!s || !g) return null;
     const keep = { fx: g.fx, pal: g.pal, sx: g.sx, ix: g.ix, c1: g.c1, c2: g.c2, c3: g.c3, rev: g.rev, col: $state.snapshot(g.col) };
-    return { on: s.on, bri: s.bri, seg: keep } as StatePatch;
+    return { ps: s.ps > 0 && presetList(this.presets).some((p) => p.id === s.ps) ? s.ps : -1, look: { on: s.on, bri: s.bri, seg: keep } as StatePatch };
   }
-  restore(p: StatePatch | null): void {
-    if (p) void this.send(p);
+  /** `gone`: a scene that no longer exists (just deleted), so only its look can come back. */
+  restore(b: Before | null, gone?: number): void {
+    if (!b) return;
+    if (b.ps < 0 || b.ps === gone) return void this.send(b.look);
+    void this.send({ ps: b.ps }); // the own scene itself, so it is marked active again (and a playlist goes on)
+    void this.send({ on: b.look.on, bri: b.look.bri });
   }
 
   async deletePreset(id: number): Promise<void> {
     await this.send({ pdel: id });
-    if (this.favs.includes(`p:${id}`)) await this.setFavs(this.favs.filter((k) => k !== `p:${id}`));
-    await new Promise((r) => setTimeout(r, 600));
+    if (this.favs.includes(`p:${id}`)) await this.editFavs((l) => l.filter((k) => k !== `p:${id}`));
+    await sleep(600);
     await this.loadPresets();
   }
 
   // ── Favourites: a small JSON file on the decoration, so every phone at home sees the same list ──
 
+  /** The list on the decoration; the built-in one when there is no file yet; null when it could not be read. */
+  private async readFavs(c: WledClient): Promise<string[] | null> {
+    for (let i = 0; i < 3; i++) {
+      if (i) await sleep(500);
+      try {
+        const f = await c.getJson<unknown>(FAV_FILE);
+        return Array.isArray(f) ? f.filter((k): k is string => typeof k === 'string').slice(0, MAX_FAVS) : [...DEFAULT_FAVS];
+      } catch (e) {
+        if (String(e).includes('HTTP 404')) return [...DEFAULT_FAVS]; // new decoration or after a factory reset
+        console.warn('favourites', e);
+      }
+    }
+    return null;
+  }
+
   async loadFavs(): Promise<void> {
     const c = this.client;
     if (!c) return;
-    try {
-      const f = await c.getJson<unknown>(FAV_FILE);
-      if (this.client === c && Array.isArray(f)) this.favs = f.filter((k): k is string => typeof k === 'string').slice(0, 24);
-    } catch {
-      // No file yet (new decoration or after a factory reset): keep the built-in defaults.
-    }
+    const f = await this.readFavs(c);
+    if (f && this.client === c) this.favs = f;
   }
 
-  private async setFavs(next: string[]): Promise<void> {
-    this.favs = next;
-    try {
-      await this.client?.upload(FAV_FILE, JSON.stringify(next));
-      this.sendError = false;
-    } catch (e) {
-      console.warn('favourites not saved', e);
-      this.sendError = true;
-    }
+  private favQueue: Promise<void> = Promise.resolve();
+  /**
+   * Changes the list on the decoration, not this phone's copy of it: the change is applied to what is stored there now, so
+   * another phone's favourites (or a list that failed to load) are never overwritten. The screen shows it at once.
+   */
+  private editFavs(change: (list: string[]) => string[]): Promise<void> {
+    const c = this.client;
+    if (!c) return Promise.resolve();
+    this.favs = change(this.favs);
+    this.favQueue = this.favQueue.then(async () => {
+      try {
+        const now = await this.readFavs(c);
+        if (!now) throw new Error('favourites could not be read');
+        const next = change(now).slice(0, MAX_FAVS);
+        await c.upload(FAV_FILE, JSON.stringify(next));
+        if (this.client !== c) return;
+        this.favs = next;
+        this.sendError = false;
+      } catch (e) {
+        console.warn('favourites not saved', e);
+        if (this.client !== c) return;
+        this.sendError = true;
+        await this.loadFavs(); // show what is really stored
+      }
+    });
+    return this.favQueue;
   }
 
   isFav(key: string): boolean {
@@ -391,7 +496,8 @@ export class Device {
   }
 
   toggleFav(key: string): void {
-    void this.setFavs(this.isFav(key) ? this.favs.filter((k) => k !== key) : [...this.favs, key]);
+    const add = !this.isFav(key);
+    void this.editFavs((l) => (add ? [...l.filter((k) => k !== key), key] : l.filter((k) => k !== key)));
   }
 
   // ── Several decorations together (WLED UDP sync + direct commands to the other controllers) ──

@@ -67,6 +67,11 @@ input {
 
 button {
   cursor: pointer;
+  /* no wait for a second tap, no text selection under a long press */
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
   border: 0;
   background: none;
   padding: 0;
@@ -306,6 +311,7 @@ dialog {
   padding: var(--s5);
   width: min(94vw, 420px);
   max-height: 86vh;
+  overscroll-behavior: contain;
 }
 
 dialog::backdrop {

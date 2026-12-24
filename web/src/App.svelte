@@ -44,7 +44,7 @@
     : new Device((base) => new WledClient(base, local ? { query: local.query, onUnauthorized: local.relogin } : {}));
   let shareSheet: ReturnType<typeof Share> | undefined = $state();
   const lockOn = $derived(!!device.info?.perkuno?.lock?.on);
-  let tab = $state<Tab>('home');
+  let tab = $state<Tab>(TABS.find((x) => x.id === app?.tab)?.id ?? 'home');
   let sheet: ReturnType<typeof Together> | undefined = $state();
   // a locked decoration at home: requests to it carry the session, and after the restart (sessions live in its RAM)
   // the phone signs in again; downloads from the update server go out unchanged
@@ -141,21 +141,29 @@
     device.info?.perkuno?.full ? device.base + device.info.perkuno.full : fsFullUi ? device.base + '/wled.htm' : null,
   );
 
+  // Back in front (phone unlocked, app reopened): connect again at once instead of waiting for the next try.
+  $effect(() => {
+    const front = () => document.visibilityState === 'visible' && device.wake();
+    document.addEventListener('visibilitychange', front);
+    return () => document.removeEventListener('visibilitychange', front);
+  });
+
   // The app: at home with the remote switch on, this phone links itself (no link, no QR code).
-  let phoneLinked = $state(app?.linked ?? false);
+  let justLinked = $state(false);
+  const phoneLinked = $derived(justLinked || (app?.linked ?? false));
   let linking = $state<'idle' | 'busy' | 'failed'>('idle');
   let autoTried = false;
   async function linkThisPhone() {
     if (!app || linking === 'busy') return;
     linking = 'busy';
     const code = await device.requestPair();
-    phoneLinked = code ? await app.pair(code) : false;
+    justLinked = code ? await app.pair(code) : false;
     linking = phoneLinked ? 'idle' : 'failed';
     void device.refreshInfo();
   }
   const remoteUp = $derived(!!device.info?.perkuno?.remote?.on && !!device.info?.perkuno?.remote?.conn);
   $effect(() => {
-    if (!app || session || !remoteUp) return;
+    if (!app || session || !remoteUp || !app.known) return;
     untrack(() => {
       if (!app.signedIn || phoneLinked || autoTried || !app.auto()) return;
       autoTried = true;
@@ -165,7 +173,8 @@
   // At home the decoration stopped answering (the phone left the Wi-Fi): the app decides whether to go through the relay.
   $effect(() => {
     // the page lost its decoration (Wi-Fi ↔ mobile data, relay link dropped): the app chooses the way again
-    if (app && device.status === 'offline' && !device.locked) untrack(() => app.offline());
+    // (not during a firmware update: the decoration restarts then, and the progress window must stay)
+    if (app && device.status === 'offline' && !device.locked && !updater.step) untrack(() => app.offline());
     else if (app && device.status === 'ready') untrack(() => app.recovered?.());
   });
 
@@ -175,15 +184,17 @@
   }
 
   async function forgetPhone() {
-    if (!session || !confirm(t('rForgetAsk'))) return;
-    await session.unlinkThisPhone();
+    if (!session || !confirm(t(app ? 'rForgetAccAsk' : 'rForgetAsk'))) return;
+    if (!(await session.unlinkThisPhone())) return void (device.sendError = true);
     device.close();
     link = 'none';
+    app?.unlinked(); // and do not link it again by itself at home
     app?.lost();
   }
 
   function show(next: Tab) {
     tab = next;
+    if (app) app.tab = next;
     window.scrollTo(0, 0);
   }
 
@@ -193,6 +204,8 @@
       : { name: '', stops: ['#ffb45a', '#ff7a59'], known: false },
   );
   const lookName = $derived(look.known ? look.name : t('custom'));
+  // a locked decoration does not tell its name
+  const shownName = $derived(device.info?.name?.trim() || app?.name || (device.locked ? 'Perkuno Lights' : device.name));
 </script>
 
 <div class="app">
@@ -201,11 +214,11 @@
       <button class="icon-btn" data-act="list" aria-label={t('aList')} onclick={() => app.list?.()}><Icon name="back" size={22} /></button>
     {/if}
     {#if session}
-      <span class="device-btn"><span class="dev-name">{link !== 'ready' ? 'Perkuno Lights' : device.status === 'loading' ? t('loading') : device.name}</span></span>
+      <span class="device-btn"><span class="dev-name">{link !== 'ready' ? 'Perkuno Lights' : device.status === 'loading' ? t('loading') : shownName}</span></span>
       <span class="away"><Icon name="link" size={14} />{t('rBadge')}</span>
     {:else}
       <button class="device-btn" aria-haspopup="dialog" aria-label={t('chooseDevice')} onclick={() => sheet?.open()}>
-        <span class="dev-name">{device.status === 'loading' ? t('loading') : device.name}</span>
+        <span class="dev-name">{device.status === 'loading' ? t('loading') : shownName}</span>
         <Icon name="chevron" size={18} />
       </button>
     {/if}
@@ -243,8 +256,11 @@
     <div class="center" role="alert" data-locked>
       <Icon name="lock" size={36} />
       <p class="title">{t('lockedBadge')}</p>
-      <p class="hint">{app ? t('aLocked') : t('lockedPage')}</p>
-      {#if app}<button class="chip primary" onclick={() => device.retry()}><Icon name="refresh" size={18} />{t('retry')}</button>{/if}
+      <p class="hint">{!app ? t('lockedPage') : app.signedIn ? t('aLockedOther', { e: app.email ?? '' }) : t('aLocked')}</p>
+      {#if app && !app.signedIn}
+        <button class="chip primary" data-act="locked-sign-in" onclick={() => app.signIn()}>{t('aSignIn')}</button>
+      {/if}
+      {#if app}<button class="chip" class:primary={app.signedIn} data-act="locked-retry" onclick={() => app.offline()}><Icon name="refresh" size={18} />{t('retry')}</button>{/if}
     </div>
   {:else if device.status === 'offline' && !device.state}
     <div class="center" role="alert">
@@ -296,12 +312,12 @@
         {#if !session}
           <Remote
             {device}
-            phone={app ? { signedIn: app.signedIn, signIn: () => app.signIn(), linked: phoneLinked, state: linking, link: linkThisPhone, switched: (on) => (app.switched(on), on && (autoTried = false)), unlinked: () => ((phoneLinked = false), (autoTried = true), app.unlinked()) } : null}
+            phone={app ? { signedIn: app.signedIn, signIn: () => app.signIn(), linked: phoneLinked, state: linking, link: linkThisPhone, switched: (on) => (app.switched(on), on && (autoTried = false)), unlinked: () => ((justLinked = false), (autoTried = true), app.unlinked()) } : null}
           />
         {/if}
         <footer>
           {#if session}
-            <button class="linkish" data-act="forget" onclick={forgetPhone}>{t('rForget')}</button>
+            <button class="linkish" data-act="forget" onclick={forgetPhone}>{t(app ? 'rForgetAcc' : 'rForget')}</button>
           {:else if !app}
             <a href={device.base + '/settings'}>{t('advanced')}</a>
             {#if fullUiHref}<a href={fullUiHref}>{t('fullWled')}</a>{/if}

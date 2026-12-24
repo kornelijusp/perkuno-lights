@@ -24,12 +24,13 @@
 #ifdef PERKUNO_REMOTE
 #include "perkuno_remote.h"  // work in progress, see perkuno_remote.cpp
 #include "perkuno_lock.h"    // "only my account", see perkuno_lock.cpp
+#include "perkuno_boot.h"    // why the decoration restarted
 #endif
 
 #ifndef PERKUNO_FW_SUFFIX
 #define PERKUNO_FW_SUFFIX ""            // e.g. "-rc1" for a build that is only used to test the update path
 #endif
-#define PERKUNO_FW_VERSION "0.8.0" PERKUNO_FW_SUFFIX
+#define PERKUNO_FW_VERSION "0.8.1" PERKUNO_FW_SUFFIX
 const char perkunoFwVersion[] = PERKUNO_FW_VERSION;
 
 #ifndef PERKUNO_REMEMBER_DEFAULT
@@ -161,6 +162,7 @@ class PerkunoUiUsermod : public Usermod {
  public:
   void setup() override {
 #ifdef PERKUNO_REMOTE
+    PerkunoBoot::setup();
     PerkunoLock::setup();  // first: its handler must see every request before WLED's own ones
 #endif
     PerkunoModel::setup();
@@ -169,6 +171,7 @@ class PerkunoUiUsermod : public Usermod {
 
   void loop() override {
 #ifdef PERKUNO_REMOTE
+    PerkunoBoot::loop();
     PerkunoRemote::loop();
     PerkunoLock::loop();
 #endif
@@ -218,6 +221,7 @@ class PerkunoUiUsermod : public Usermod {
     p[F("stored")] = stored;
     PerkunoModel::addInfo(p);
 #ifdef PERKUNO_REMOTE
+    PerkunoBoot::addInfo(p);
     PerkunoRemote::addInfo(p);
     PerkunoLock::addInfo(p);
 #endif

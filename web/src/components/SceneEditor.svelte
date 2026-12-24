@@ -4,8 +4,7 @@
   import Icon from './Icon.svelte';
   import Slider from './Slider.svelte';
   import Tune from './Tune.svelte';
-  import type { Device } from '../lib/device.svelte';
-  import type { StatePatch } from '../lib/wled/types';
+  import type { Before, Device } from '../lib/device.svelte';
   import { freePresetId, resolveEffects } from '../lib/catalog';
   import { lang, t } from '../lib/i18n';
 
@@ -14,7 +13,7 @@
   let dialog: HTMLDialogElement | undefined = $state();
   let name = $state('');
   let editing = $state<number | null>(null); // preset id of an own scene being changed
-  let before: StatePatch | null = null;
+  let before: Before | null = null;
   let saving = $state(false);
   let error = $state('');
 
@@ -22,11 +21,16 @@
   const fx = $derived(device.seg?.fx ?? 0);
   const canNew = $derived(freePresetId(device.presets) > 0);
 
-  /** New scene starting from what shows now (`startName` = e.g. a ready scene's name for a copy). */
-  export function create(startName = '') {
+  /**
+   * New scene starting from what shows now. `startName`: e.g. a ready scene's name for a copy; `was`: the look from before
+   * that ready scene was switched on, which "Cancel" brings back.
+   */
+  export function create(startName = '', was: Before | null = device.snapshot()) {
     editing = null;
     name = startName;
-    begin();
+    before = was;
+    error = '';
+    dialog?.showModal();
   }
   /** Change one of the owner's own scenes: it is shown on the decoration first. */
   export async function edit(id: number) {
@@ -38,12 +42,6 @@
     error = '';
     dialog?.showModal();
   }
-  function begin() {
-    before = device.snapshot();
-    error = '';
-    dialog?.showModal();
-  }
-
   function cancel() {
     device.restore(before);
     before = null;
@@ -63,7 +61,7 @@
   async function remove() {
     if (editing === null || !confirm(t('deleteAsk', { n: name }))) return;
     await device.deletePreset(editing);
-    device.restore(before);
+    device.restore(before, editing);
     before = null;
     dialog?.close();
   }

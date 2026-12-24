@@ -9,17 +9,15 @@
   const active = $derived(!!nl?.on && !!device.state?.on);
 
   // WLED reports seconds left only when the state is sent; count down locally in between.
-  let endAt = $state(0);
   let now = $state(Date.now());
   $effect(() => {
-    if (active && nl) endAt = Date.now() + (nl.rem > 0 ? nl.rem : nl.dur * 60) * 1000;
-  });
-  $effect(() => {
     if (!active) return;
+    void device.timerEnd; // set again: count from this moment, not from the last tick
+    now = Date.now();
     const id = setInterval(() => (now = Date.now()), 15000);
     return () => clearInterval(id);
   });
-  const leftMin = $derived(Math.max(1, Math.ceil((endAt - now) / 60000)));
+  const leftMin = $derived(Math.max(1, Math.ceil((device.timerEnd - now) / 60000 - 0.05)));
 </script>
 
 <section class="section" aria-labelledby="timer-h">

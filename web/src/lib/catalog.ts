@@ -261,7 +261,8 @@ export function presetList(presets: Presets): PresetItem[] {
 }
 
 export function freePresetId(presets: Presets): number {
-  for (let i = 1; i < 251; i++) if (!presets[String(i)] || Object.keys(presets[String(i)]).length === 0) return i;
+  // 240–249 belong to the schedule, 250 to the last state (firmware)
+  for (let i = 1; i < 240; i++) if (!presets[String(i)] || Object.keys(presets[String(i)]).length === 0) return i;
   return -1;
 }
 

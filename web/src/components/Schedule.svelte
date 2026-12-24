@@ -10,7 +10,9 @@
 
   let s = $state<Schedule>(structuredClone(DEFAULT));
   let cfg: Parameters<typeof writeSchedule>[0] = {};
-  let loaded = $state(false);
+  // the timers of this decoration must be known before anything is saved: the whole list is written back
+  let load = $state<'loading' | 'ready' | 'failed'>('loading');
+  const loaded = $derived(load === 'ready');
   let busy = $state(false);
   let msg = $state<'saved' | 'failed' | null>(null);
   let dirty = $state(false);
@@ -25,12 +27,15 @@
     return { h: Math.min(23, h || 0), m: Math.min(59, m || 0) };
   };
 
-  onMount(async () => {
-    cfg = (await device.getCfg()) ?? {};
-    await device.loadPresets();
+  async function read() {
+    load = 'loading';
+    const c = await device.getCfg();
+    if (!c || !(await device.loadPresets())) return void (load = 'failed');
+    cfg = c;
     s = readSchedule(cfg, device.presets as never);
-    loaded = true;
-  });
+    load = 'ready';
+  }
+  onMount(() => void read());
 
   function change(fn: () => void) {
     fn();
@@ -40,8 +45,14 @@
 
   async function save() {
     busy = true;
-    const { cfgPatch, store } = writeSchedule(cfg, s, lang);
-    const ok = await device.saveSchedule(cfgPatch, store);
+    // read again: another phone or WLED's own page may have changed the timers since this screen was opened
+    const now = await device.getCfg();
+    let ok = false;
+    if (now) {
+      cfg = now;
+      const { cfgPatch, store } = writeSchedule(cfg, s, lang);
+      ok = await device.saveSchedule(cfgPatch, store);
+    }
     if (ok) {
       cfg = (await device.getCfg()) ?? cfg;
       dirty = false;
@@ -51,8 +62,14 @@
   }
 </script>
 
-<section class="section sched" aria-labelledby="sched-h" data-schedule={loaded ? 'ready' : 'loading'}>
+<section class="section sched" aria-labelledby="sched-h" data-schedule={load}>
   <div class="section-head"><h2 id="sched-h">{t('scTitle')}</h2></div>
+  {#if load === 'failed'}
+    <div class="foot">
+      <p class="note" role="alert">{t('scLoadFailed')}</p>
+      <button class="chip" data-act="sc-retry" onclick={read}>{t('retry')}</button>
+    </div>
+  {/if}
 
   <div class="row">
     <span class="nm">{t('scSunset')}<small>{t('scSunsetHint')}</small></span>

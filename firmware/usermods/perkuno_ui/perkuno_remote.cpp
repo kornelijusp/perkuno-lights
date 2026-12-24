@@ -16,6 +16,7 @@
 #include "perkuno_remote.h"
 #include "perkuno_remote_ca.h"
 #include "perkuno_lock.h"
+#include "perkuno_boot.h"
 #include <WiFiClient.h>
 // WLED's common build flags carry -DBEARSSL_SSL_BASIC (meant for ESP8266): RSA-only cipher suites without
 // elliptic curves. Today's servers and certificates need ECDHE/ECDSA, so the full set is used here.
@@ -100,8 +101,27 @@ void post(uint8_t type, char *data = nullptr, size_t len = 0) {
 }
 
 // ── socket task ──────────────────────────────────────────────────────────────────────────────────────
-WiFiClient *tcp = nullptr;
+// The TCP connection under TLS, correcting two things in the library (ESP_SSLClient 3.1.4) without changing it:
+//  - its waiting loop (mRunUntil) spins without a pause; during a stalled handshake that keeps the idle task of the core
+//    from running, and the task watchdog (10 s) restarts the decoration;
+//  - after every write it calls flush(), which in the Arduino core throws away what has just ARRIVED. A record lost that
+//    way breaks the encrypted stream, so the connection dropped when commands came in while an answer was going out.
+class RelayTcp : public WiFiClient {
+ public:
+  int available() override {
+    const int n = WiFiClient::available();
+    if (n <= 0) vTaskDelay(1);
+    return n;
+  }
+  void flush() override {}
+};
+RelayTcp *tcp = nullptr;
 ESP_SSLClient *ssl = nullptr;
+
+constexpr uint32_t SILENT_MS = 45000;      // the relay pings every 30 s and answers our own pings; silence means a dead link
+constexpr uint32_t MAX_WAIT_MS = 30000;    // longest pause between attempts while the relay cannot be reached
+uint32_t relayTime = 0;                    // clock learned from the relay's Date header…
+uint32_t relayTimeAt = 0;                  // …at this millis()
 
 bool keepGoing() { return wantRun && !wantReconnect; }
 
@@ -200,17 +220,28 @@ uint32_t httpDate() {
 
 bool wsConnect() {
   uint32_t now = wledTime;
-  if (now < MIN_VALID_TIME) now = httpDate();
+  PerkunoBoot::stage(PerkunoBoot::CLOCK);
+  if (now < MIN_VALID_TIME) {
+    // asked once a day, not on every reconnect: it is one more request that can stall on a bad line
+    if (!relayTime || millis() - relayTimeAt > 86400000UL) {
+      relayTime = httpDate();
+      relayTimeAt = millis();
+    }
+    now = relayTime ? relayTime + (millis() - relayTimeAt) / 1000 : 0;
+  }
   if (!keepGoing()) return false;
   if (!now) return false;  // httpDate() recorded why
   ssl->setX509Time(now);
   // TCP + TLS: chain to our roots, host name, dates. Nothing is ever sent over a connection that is not encrypted.
+  PerkunoBoot::stage(PerkunoBoot::TLS);
   if (!ssl->connect(PERKUNO_RELAY_HOST, 443) || !ssl->isSecure()) {
     char msg[8];
     lastTlsErr = ssl->getLastSSLError(msg, sizeof(msg));
     lastErr = LINK_ERR_TLS;
+    relayTime = 0;  // in case the clock was the reason
     return false;
   }
+  PerkunoBoot::stage(PerkunoBoot::UPGRADE);
   lastErr = LINK_ERR_WS;  // until the relay answers the upgrade
   uint8_t r[16];
   char wsKey[25];
@@ -277,19 +308,21 @@ bool wsRead() {
 }
 
 void socketTask(void *) {
-  if (!tcp) tcp = new WiFiClient();
+  if (!tcp) tcp = new RelayTcp();
   if (!ssl) {
     ssl = new ESP_SSLClient();
     ssl->setClient(tcp, true);  // true = TLS; the library's default is a plain connection
     ssl->setCACert(PERKUNO_RELAY_CA);
     ssl->setBufferSizes(16384, 1024);  // 16 KB in: the relay may not negotiate smaller TLS records
-    ssl->setTimeout(15000);
+    ssl->setTimeout(15);           // SECONDS in this class (milliseconds in the one below it); 15000 meant four hours
+    ssl->setHandshakeTimeout(20);  // seconds
   }
   uint32_t wait = 2000;
   while (wantRun) {
     wantReconnect = false;
     if (wsConnect()) {
       wait = 2000;
+      PerkunoBoot::stage(PerkunoBoot::ONLINE);
       post(EV_UP);
       uint32_t lastRx = millis(), lastPing = millis();
       const uint32_t upSince = millis();
@@ -314,7 +347,7 @@ void socketTask(void *) {
         const uint32_t now = millis();
         // Only on a quiet line: it keeps the path alive, and nothing is written into the middle of a firmware upload.
         if (now - lastPing > 20000 && now - lastRx > 20000) { lastPing = now; if (!wsSend(0x09, nullptr, 0)) { dropWhy = DROP_SEND; break; } }
-        if (now - lastRx > 75000) { dropWhy = DROP_SILENT; break; }  // the relay pings every 30 s; silence means a dead link
+        if (now - lastRx > SILENT_MS) { dropWhy = DROP_SILENT; break; }
         if (!busy) vTaskDelay(pdMS_TO_TICKS(5));
       }
       if (keepGoing()) {
@@ -328,11 +361,13 @@ void socketTask(void *) {
       }
       post(EV_DOWN);
     }
+    PerkunoBoot::stage(PerkunoBoot::CLOSING);
     ssl->stop();
+    PerkunoBoot::stage(PerkunoBoot::IDLE);
     Msg *m;  // frames queued for a connection that is gone
     while (xQueueReceive(tx, &m, 0) == pdTRUE) { free(m->data); delete m; }
     for (uint32_t t = 0; t < wait && keepGoing(); t += 100) vTaskDelay(pdMS_TO_TICKS(100));
-    if (!wantReconnect) wait = min(wait * 2, (uint32_t)120000);  // back off while the relay is unreachable
+    if (!wantReconnect) wait = min(wait * 2, MAX_WAIT_MS);  // back off while the relay is unreachable
   }
   taskAlive = false;
   vTaskDelete(nullptr);

@@ -115,6 +115,35 @@ describe('Account', () => {
     a.drop();
   });
 
+  it('renews once even when several parts of the app ask at the same moment (a refresh token works once)', async () => {
+    let now = 0;
+    let renewals = 0;
+    const f = async (url: string) => {
+      if (url.includes('refresh')) renewals++;
+      await new Promise((r) => setTimeout(r, 5));
+      return json(200, url.includes('/api/') ? { devices: [] } : sessionBody(url.includes('refresh') ? 2 : 1));
+    };
+    const a = new Account('https://relay.example', mem(), f, () => now);
+    await a.signIn('jonas@example.com', 'slaptazodis');
+    now = 2 * 3600_000; // the phone slept
+    const [x, y] = await Promise.all([a.ready(), a.ready(), a.devices()]);
+    expect([x, y, renewals]).toEqual(['A2', 'A2', 1]);
+    a.drop();
+  });
+
+  it('too many requests or a broken service do not sign the owner out', async () => {
+    let now = 0;
+    let status = 200;
+    const a = new Account('https://relay.example', mem(), async () => (status === 200 ? json(200, sessionBody()) : json(status, { error: 'x' })), () => now);
+    await a.signIn('jonas@example.com', 'slaptazodis');
+    now = 2 * 3600_000;
+    for (status of [429, 502, 404]) {
+      expect(await a.ready()).toBeNull();
+      expect(a.session, String(status)).not.toBeNull();
+    }
+    a.drop();
+  });
+
   it('links a decoration with the code read at home, and deletes the account', async () => {
     const s = server({
       'POST /auth/v1/token?grant_type=password': () => json(200, sessionBody()),
@@ -203,5 +232,45 @@ describe('sign-in with Apple / Google', () => {
     expect(await a.oauth('apple', async () => null)).toBeNull();
     expect(a.session).toBeNull();
     expect(await a.oauth('apple', async () => 'eu.perkuno.lights://login?error=access_denied')).toBe('failed');
+  });
+});
+
+describe('a session that outlives its token', () => {
+  const setup = (refuse: (t: string) => boolean, renewed: string | null) => {
+    let tok: string | null = 'OLD';
+    let lost = 0;
+    const used: string[] = [];
+    const f = async (_u: string, init: RequestInit = {}) => {
+      const t = new Headers(init.headers).get('Authorization')!.slice(7);
+      used.push(t);
+      return json(refuse(t) ? 401 : 200, {});
+    };
+    const s = new RemoteSession(mem(), f, { origin: 'https://relay.example', key: '', account: { token: () => tok, ready: async () => tok, renew: async () => ((tok = renewed), !!renewed), signedIn: () => true, device: 'rid-1' } });
+    s.onAuthLost = () => lost++;
+    return { s, used, lost: () => lost, setTok: (t: string | null) => (tok = t) };
+  };
+  it('an old token is renewed and the request repeated: the page stays open', async () => {
+    const x = setup((t) => t === 'OLD', 'NEW');
+    expect((await x.s.fetch('/api/d/json/state')).status).toBe(200);
+    expect(x.used).toEqual(['OLD', 'NEW']);
+    expect(x.lost()).toBe(0);
+  });
+  it('refused with a new token too: the decoration is no longer in the account', async () => {
+    const x = setup(() => true, 'NEW');
+    await x.s.fetch('/api/d/json/state');
+    expect(x.lost()).toBe(1);
+  });
+  it('no token because the phone is offline is not "unlinked"', async () => {
+    const x = setup(() => false, null);
+    x.setTok(null);
+    await expect(x.s.fetch('/api/d/json/state')).rejects.toThrow('no account token');
+    x.s.refused(); // the relay closed the socket with 4401 for the same reason
+    expect(x.lost()).toBe(0);
+  });
+  it('leaving goes through the account, so the relay passes the ownership on', async () => {
+    const left: string[] = [];
+    const s = new RemoteSession(mem(), async () => json(200, {}), { origin: '', key: '', account: { token: () => 'T', unlink: async (d) => (left.push(d), true), device: 'rid-1' } });
+    expect(await s.unlinkThisPhone()).toBe(true);
+    expect(left).toEqual(['rid-1']);
   });
 });

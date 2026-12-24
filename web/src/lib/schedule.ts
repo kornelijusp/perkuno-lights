@@ -79,8 +79,9 @@ export function writeSchedule(cfg: Cfg, s: Schedule, lang: 'lt' | 'en') {
   const ntp = cfg.if?.ntp ?? {};
   const hasPlace = !!ntp.lt && !!ntp.ln;
   const cfgPatch = {
-    // the decoration needs the time (NTP), Lithuanian time with summer time (WLED zone 3 = EET/EEST) and a place for sunset
-    if: { ntp: { en: true, tz: 3, ...(hasPlace ? {} : LT_CENTRE) } },
+    // the decoration needs the time (NTP), a time zone (Lithuanian with summer time, WLED zone 3, unless one is already
+    // chosen) and a place for sunset
+    if: { ntp: { en: true, tz: ntp.tz || 3, ...(hasPlace ? {} : LT_CENTRE) } },
     timers: { ins: [...others, ...ours] },
   };
   const n = (lt: string, en: string) => `~ ${lang === 'lt' ? lt : en} ~`;

@@ -170,3 +170,30 @@ describe('route when the network changes', () => {
     expect(away).toEqual({ via: 'away' });
   });
 });
+
+describe('route is quick', () => {
+  const d = { id: 'aabbccddeeff', name: 'Aurora', ip: '192.168.1.20' };
+  const here = () => new Response(JSON.stringify({ mac: d.id, ver: '16.0.1', name: 'Aurora' }));
+  const silent = (_u: string, i?: RequestInit) => new Promise<Response>((_, no) => i?.signal?.addEventListener('abort', () => no(new Error('aborted'))));
+
+  it('at home the account is not asked at all (the internet may be down)', async () => {
+    let asked = 0;
+    expect(await route(d, [], async () => (asked++, true), async () => here())).toMatchObject({ via: 'home' });
+    expect(asked).toBe(0);
+  });
+  it('does not wait for an old address that gives no answer', async () => {
+    const t = Date.now();
+    const r = await route(d, [{ ...d, ip: '192.168.1.44' }], true, (u, i) => (u.includes('.44/') ? Promise.resolve(here()) : silent(u, i)));
+    expect(r).toMatchObject({ via: 'home', ip: '192.168.1.44' });
+    expect(Date.now() - t).toBeLessThan(500);
+  });
+  it('mobile data that swallows home addresses: the relay after a moment, not after two full time limits', async () => {
+    const t = Date.now();
+    expect(await route(d, [], true, silent, 3500, 200)).toEqual({ via: 'away' });
+    expect(Date.now() - t).toBeLessThan(1000);
+  });
+  it('without an account the slow home answer is still waited for', async () => {
+    const slow = () => new Promise<Response>((r) => setTimeout(() => r(here()), 300));
+    expect(await route(d, [], false, slow, 3500, 100)).toMatchObject({ via: 'home' });
+  });
+});

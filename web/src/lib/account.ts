@@ -1,9 +1,13 @@
 // Perkuno Lights account (needed only for control away from home). The sign-in service sits behind the relay at
 // /auth/v1 and keeps its own user list. The session is stored on the phone; the access token is renewed before it runs out.
+import { sha256Hex } from './update';
+
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 const KEY = 'perkuno.app.session';
+/** Longest wait for the relay; without it a dead connection would hold the whole app up. */
+const CALL_MS = 12_000;
 export const APP_REDIRECT = 'eu.perkuno.lights://login';
 
 const b64url = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -109,8 +113,10 @@ export class Account {
     }
     const { json: _json, ...rest } = init;
     void _json;
+    const ctl = new AbortController();
+    const limit = setTimeout(() => ctl.abort(), CALL_MS);
     try {
-      const r = await this.f(this.origin + path, { ...rest, headers, body });
+      const r = await this.f(this.origin + path, { ...rest, headers, body, signal: ctl.signal });
       let b: unknown = null;
       try {
         b = await r.json();
@@ -120,6 +126,8 @@ export class Account {
       return { status: r.status, body: b };
     } catch {
       return { status: 0, body: null };
+    } finally {
+      clearTimeout(limit);
     }
   }
 
@@ -156,15 +164,24 @@ export class Account {
     return (await this.renew()) ? (this.session?.access ?? null) : this.token();
   }
 
-  async renew(): Promise<boolean> {
-    if (!this.session) return false;
-    const r = await this.call('/auth/v1/token?grant_type=refresh_token', { method: 'POST', json: { refresh_token: this.session.refresh } });
-    if (r.status === 0 || r.status >= 500) {
-      this.timer = setTimeout(() => void this.renew(), 30_000); // offline: keep the session, try again soon
+  private renewing: Promise<boolean> | null = null;
+  /** One renewal at a time: a refresh token works once, a second call with the same one could sign the owner out. */
+  renew(): Promise<boolean> {
+    return (this.renewing ??= this.renewOnce().finally(() => (this.renewing = null)));
+  }
+  private async renewOnce(): Promise<boolean> {
+    const was = this.session;
+    if (!was) return false;
+    const r = await this.call('/auth/v1/token?grant_type=refresh_token', { method: 'POST', json: { refresh_token: was.refresh } });
+    if (this.session !== was) return !!this.session; // signed out or in again meanwhile
+    if (this.save(r.body)) return true;
+    if (r.status === 400 || r.status === 401 || r.status === 403) {
+      this.drop(); // refresh token revoked or account deleted
       return false;
     }
-    if (this.save(r.body)) return true;
-    this.drop(); // refresh token revoked or account deleted
+    // offline, too many requests or the service is down: keep the session, try again soon
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.renew(), 30_000);
     return false;
   }
 
@@ -216,7 +233,8 @@ export class Account {
    */
   async oauth(provider: 'apple' | 'google', open: (url: string) => Promise<string | null>): Promise<AuthError | null> {
     const verifier = rnd(48);
-    const challenge = b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
+    // plain JS: crypto.subtle is missing where the web view does not count the app's own address as secure
+    const challenge = b64url(Uint8Array.from(sha256Hex(new TextEncoder().encode(verifier)).match(/../g)!, (h) => parseInt(h, 16)));
     const q = new URLSearchParams({ provider, redirect_to: APP_REDIRECT, code_challenge: challenge, code_challenge_method: 's256' });
     let back: string | null;
     try {
@@ -265,7 +283,9 @@ export class Account {
   async devices(): Promise<Linked[] | null> {
     const t = await this.ready();
     if (!t) return null;
-    const r = await this.call('/api/account/devices', { headers: { Authorization: 'Bearer ' + t } });
+    const ask = (tok: string) => this.call('/api/account/devices', { headers: { Authorization: 'Bearer ' + tok } });
+    let r = await ask(t);
+    if (r.status === 401 && (await this.renew()) && this.session) r = await ask(this.session.access);
     if (r.status === 401) {
       this.drop();
       return null;
