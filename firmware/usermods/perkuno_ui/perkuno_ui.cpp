@@ -30,7 +30,7 @@
 #ifndef PERKUNO_FW_SUFFIX
 #define PERKUNO_FW_SUFFIX ""            // e.g. "-rc1" for a build that is only used to test the update path
 #endif
-#define PERKUNO_FW_VERSION "0.8.1" PERKUNO_FW_SUFFIX
+#define PERKUNO_FW_VERSION "0.8.2" PERKUNO_FW_SUFFIX
 const char perkunoFwVersion[] = PERKUNO_FW_VERSION;
 
 #ifndef PERKUNO_REMEMBER_DEFAULT

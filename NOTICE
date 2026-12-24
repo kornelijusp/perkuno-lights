@@ -9,4 +9,7 @@ licensed under the EUPL v. 1.2 or later. https://github.com/wled/WLED
 The firmware links ESP_SSLClient (BearSSL-based TLS client) by Suwatchai K. (mobizt), MIT License,
 https://github.com/mobizt/ESP_SSLClient, which includes BearSSL, Copyright (c) Thomas Pornin, MIT License.
 
+The firmware links a patched copy of the ESP-IDF 4.4 mDNS component, Copyright (c) Espressif Systems (Shanghai) CO LTD
+and contributors, Apache License 2.0, https://github.com/willmmiles/esp-mdns-fix.
+
 Perkuno Lights is not affiliated with the WLED project or SMLIGHT.

@@ -1,4 +1,6 @@
 #include "perkuno_boot.h"
+#include "perkuno_crash.h"
+#include "perkuno_remote.h"  // perkunoFwVersion
 #include <esp_system.h>
 #include "esp32/rom/rtc.h"
 
@@ -9,7 +11,7 @@ RTC_NOINIT_ATTR uint32_t rtcMagic;
 RTC_NOINIT_ATTR uint32_t rtcCount;    // restarts since the power came
 RTC_NOINIT_ATTR uint32_t rtcUptime;   // seconds, written while running
 RTC_NOINIT_ATTR uint32_t rtcStage;
-constexpr uint32_t MAGIC = 0x5051B007;
+constexpr uint32_t MAGIC = 0x5051B008;  // another value whenever the RTC variables of the firmware change (their addresses move)
 
 const char *why = "";
 uint32_t count = 0, before = 0, stageBefore = 0;
@@ -37,6 +39,7 @@ namespace PerkunoBoot {
 
 void setup() {
   why = reason();
+  PerkunoCrash::setup(perkunoFwVersion);
   if (rtcMagic == MAGIC) {
     count = ++rtcCount;
     before = rtcUptime;
@@ -68,7 +71,11 @@ void addInfo(JsonObject perkuno) {
   b[F("n")] = count;
   b[F("prev")] = before;
   if (count && stageBefore < 6) b[F("at")] = stages[stageBefore];
-  b[F("low")] = ESP.getMinFreeHeap();
+  b[F("low")] = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);  // same kind of memory as info.freeheap
+  if (PerkunoCrash::last()[0]) {
+    b[F("crash")] = PerkunoCrash::last();  // decode: perkuno_crash.h
+    b[F("ago")] = PerkunoCrash::ago();
+  }
 }
 
 }  // namespace PerkunoBoot

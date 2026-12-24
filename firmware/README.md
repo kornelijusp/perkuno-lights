@@ -36,6 +36,9 @@ filesystem, so the UI survives it.
 - `platformio_override.ini` – env `perkuno_slwf03`, based on WLED's `esp32dev_16M` (16 MB flash,
   partition table `tools/WLED_ESP32_16MB_9MB_FS.csv`, the same layout as the SMLIGHT A1-SLWF-03).
 - `tools/gen_ui_header.py` – `web/dist/index.htm.gz` → PROGMEM array (version, sha256, ETag).
+- `usermods/perkuno_ui/perkuno_crash.cpp` – remembers where the firmware crashed (`/json/info` → `perkuno.boot.crash`);
+  `tools/decode-crash.sh "<note>"` turns it into source lines with the `.elf` of that version (keep it for every release).
+- `test/mdns_crash/run.sh` – emulator test (Espressif QEMU) of the mDNS crash wled/WLED#6005 and of the crash note.
 - `build.sh` – web UI build → header → `pio run -e perkuno_slwf03` → `out/perkuno-slwf03-fw<ver>-wled<ver>-ui<ver>.bin` + `.sha256`.
 
 ## Defaults after a factory reset (A1-SLWF-03)
