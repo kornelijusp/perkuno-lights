@@ -1,0 +1,15 @@
+{
+ "fw": "0.8.3",
+ "ui": "0.16.0",
+ "wled": "16.0.1",
+ "release": "PERKUNO_SLWF03",
+ "file": "perkuno-slwf03-fw0.8.3-wled16.0.1-ui0.16.0.bin",
+ "size": 1500992,
+ "sha256": "9d76e7cc09cbd2f4049aa3158f311d3ce45c02f6dbc7b4d77f87b477f5c56c2e",
+ "date": "2026-12-25",
+ "notes": {
+  "lt": "Aiškesnis valdymo puslapis: skirtukai Šviesa, Scenos, Laikas ir Nustatymai, scenos plytelėmis, vienas „Derinti“ langas.",
+  "en": "Clearer control page: Light, Scenes, Time and Settings tabs, scenes as tiles, one tuning window."
+ },
+ "model": "AUR-Q4"
+}
