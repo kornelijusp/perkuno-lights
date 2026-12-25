@@ -1,168 +1,135 @@
 <script lang="ts">
+  // Everything about the running look that can be changed; only what this effect really uses (WLED /json/fxdata).
   import Icon from './Icon.svelte';
   import Slider from './Slider.svelte';
-  import SaveDialog from './SaveDialog.svelte';
   import type { Device } from '../lib/device.svelte';
-  import { PALETTES, freePresetId, fxControls, sliderLabel } from '../lib/catalog';
-  import { fromHex, toHex } from '../lib/color';
+  import { PALETTES, fxControls, resolveEffects, sliderLabel } from '../lib/catalog';
+  import { fromHex, percent, toHex, whiteOf } from '../lib/color';
   import { gradient } from '../lib/looks';
   import { lang, t } from '../lib/i18n';
+  import { reveal } from '../lib/reveal';
 
-  // `embedded`: inside the scene editor – no title, no own save/reset buttons
-  let { device, lookName, embedded = false }: { device: Device; lookName: string; embedded?: boolean } = $props();
-
-  let saver: ReturnType<typeof SaveDialog> | undefined = $state();
-  let white = $state(50);
+  // `startFx`: the effect that ran when the window was opened. Some ready scenes use one that has no name of its own here.
+  let { device, startFx }: { device: Device; startFx: number } = $props();
 
   const seg = $derived(device.seg);
+  const white = $derived(whiteOf(seg?.col?.[0]));
   const fx = $derived(seg?.fx ?? 0);
-  // Only the controls this effect really uses (from WLED /json/fxdata).
+  const effects = $derived(resolveEffects(device.effects, device.hasSound));
+  const unnamed = $derived(startFx >= 0 && !effects.some((e) => e.id === startFx));
   const ctl = $derived(fxControls(device.fxdata[fx], fx));
   const palettes = $derived(
     PALETTES.map((p) => ({ ...p, id: device.palettes.indexOf(p.name) })).filter((p) => p.id >= 0),
   );
   const slots = $derived([0, 1, 2].filter((i) => ctl.colors[i]));
-  const ICONS: Record<string, string> = { sx: 'gauge', ix: 'pulse', c1: 'sliders', c2: 'sliders', c3: 'sliders' };
+  // "!" in fxdata = WLED's own meaning of the slot; the second one is the background
+  const slotName = (i: number) =>
+    i === 0 ? t('colorMain') : i === 1 && ['!', 'Bg'].includes((device.fxdata[fx]?.split(';')[1]?.split(',')[1] ?? '').trim()) ? t('colorBack') : t('colorN', { n: i + 1 });
   const pct = (v: number, max: number) => `${Math.round((v / max) * 100)} %`;
+  const bri = $derived(device.state?.bri ?? 128);
   const smooth = $derived((device.state?.transition ?? 7) > 0);
-  const canSave = $derived(freePresetId(device.presets) > 0);
 </script>
 
-{#if !embedded}
-  <header class="head">
-    <p class="eyebrow">{t('tune')}</p>
-    <p class="title">{lookName}</p>
-  </header>
-{/if}
-
-{#if ctl.sliders.length}
-  <section class="section sliders" aria-label={t('tune')}>
-    {#each ctl.sliders as s (s.key)}
-      <Slider
-        icon={ICONS[s.key]}
-        name={s.key}
-        label={sliderLabel(s.label, lang)}
-        value={Number(seg?.[s.key] ?? 128)}
-        max={s.max}
-        text={pct(Number(seg?.[s.key] ?? 128), s.max)}
-        oninput={(v, final) => device.setSlider(s.key, v, final)}
-      />
+<section class="section" aria-labelledby="fx-h">
+  <h2 id="fx-h">{t('movement')}</h2>
+  <div class="strip" use:reveal>
+    {#if unnamed}<button class="chip" data-fx="start" aria-pressed={fx === startFx} onclick={() => device.setEffect(startFx)}>{t('asBefore')}</button>{/if}
+    {#each effects as e (e.id)}
+      <button class="chip" data-fx={e.def.name} aria-pressed={fx === e.id} onclick={() => device.setEffect(e.id)}>
+        <Icon name={e.def.icon} size={18} />{lang === 'lt' ? e.def.lt : e.def.en}
+      </button>
     {/each}
-  </section>
-{/if}
+  </div>
+</section>
+
+<section class="section sliders" aria-label={t('tune')}>
+  <Slider name="bri" label={t('brightness')} value={bri} min={1} text={`${percent(bri)} %`} oninput={(v, final) => device.setBrightness(v, final)} />
+  {#each ctl.sliders as s (s.key)}
+    <Slider
+      name={s.key}
+      label={sliderLabel(s.label, lang)}
+      value={Number(seg?.[s.key] ?? 128)}
+      max={s.max}
+      text={pct(Number(seg?.[s.key] ?? 128), s.max)}
+      oninput={(v, final) => device.setSlider(s.key, v, final)}
+    />
+  {/each}
+</section>
 
 {#if slots.length}
   <section class="section" aria-labelledby="cols-h">
-    <div class="section-head"><h2 id="cols-h">{slots.length > 1 ? t('colors') : t('color')}</h2></div>
+    <h2 id="cols-h">{slots.length > 1 ? t('colors') : t('color')}</h2>
     <div class="slots">
       {#each slots as i (i)}
         <label class="slot">
           <span class="well" style="background:{toHex(seg?.col?.[i])}"></span>
-          <span class="visually-hidden">{t('colorN', { n: i + 1 })}</span>
-          <span class="n" aria-hidden="true">{i + 1}</span>
+          <span>{slotName(i)}</span>
           <input type="color" data-slot={i} value={toHex(seg?.col?.[i])} onchange={(e) => device.setSlot(i, fromHex(e.currentTarget.value))} />
         </label>
       {/each}
     </div>
     <Slider
-      icon="thermo"
       name="white"
       warm
       label={t('white')}
-      value={white}
+      value={white ?? 50}
       max={100}
-      text={white < 34 ? t('whiteWarm') : white > 66 ? t('whiteCool') : t('white').toLowerCase()}
-      oninput={(v, final) => ((white = v), device.setWhite(v, final))}
+      text={white === null ? '' : white < 34 ? t('whiteWarm') : white > 66 ? t('whiteCool') : t('white').toLowerCase()}
+      oninput={(v, final) => device.setWhite(v, final)}
     />
   </section>
 {/if}
 
 {#if ctl.usesPalette && palettes.length}
   <section class="section" aria-labelledby="pal-h">
-    <div class="section-head"><h2 id="pal-h">{t('palette')}</h2></div>
-    <div class="pals">
+    <h2 id="pal-h">{t('palette')}</h2>
+    <div class="strip" use:reveal>
       {#each palettes as p (p.name)}
         <button class="pal" aria-pressed={seg?.pal === p.id} data-pal={p.name} onclick={() => device.setPalette(p.id)}>
-          <span class="bar" style="background:{p.stops.length ? gradient(p.stops).replace('135deg', '90deg') : toHex(seg?.col?.[0])}"></span>
-          <span class="pn">{lang === 'lt' ? p.lt : p.en}</span>
+          <span class="band" style="background:{p.stops.length ? gradient(p.stops).replace('135deg', '90deg') : toHex(seg?.col?.[0])}"></span>
+          {lang === 'lt' ? p.lt : p.en}
         </button>
       {/each}
     </div>
   </section>
 {/if}
 
-<section class="section rows">
+<div class="grp">
   {#if fx !== 0}
-    <div class="row">
-      <Icon name="swap" size={20} /><span class="rl">{t('reverse')}</span>
+    <div class="rw">
+      <span class="nm">{t('reverse')}</span>
       <button class="switch" role="switch" data-sw="rev" aria-checked={!!seg?.rev} aria-label={t('reverse')} onclick={() => device.setReverse(!seg?.rev)}></button>
     </div>
   {/if}
-  <div class="row">
-    <Icon name="blend" size={20} /><span class="rl">{t('smooth')}</span>
+  <div class="rw">
+    <span class="nm">{t('smooth')}</span>
     <button class="switch" role="switch" data-sw="smooth" aria-checked={smooth} aria-label={t('smooth')} onclick={() => device.setSmooth(!smooth)}></button>
   </div>
-</section>
-
-{#if !embedded}
-<div class="actions">
-  <button class="chip" data-act="reset" onclick={() => device.resetLook()}><Icon name="undo" size={18} />{t('reset')}</button>
-  {#if canSave}
-    <button class="chip primary" data-act="savefav" onclick={() => saver?.open(true)}><Icon name="star" size={18} />{t('saveFav')}</button>
-  {/if}
 </div>
 
-{/if}
-
-<SaveDialog bind:this={saver} {device} />
-
 <style>
-  .head {
-    padding-top: var(--s2);
-  }
-  .eyebrow {
-    margin: 0;
-    font-size: 0.74rem;
-    letter-spacing: 0.09em;
-    text-transform: uppercase;
-    color: var(--muted);
-  }
-  .title {
-    margin: var(--s1) 0 0;
-    font-size: 2rem;
-    font-weight: 300;
-    letter-spacing: -0.02em;
-    line-height: 1.1;
-    overflow-wrap: anywhere;
-  }
   .sliders {
     gap: var(--s4);
   }
   .slots {
     display: flex;
-    gap: var(--s3);
+    gap: var(--s5);
   }
   .slot {
     position: relative;
-    width: 56px;
-    height: 56px;
+    min-width: 56px;
     display: grid;
-    place-items: center;
+    justify-items: center;
+    gap: 6px;
+    font-size: 0.84rem;
+    color: var(--muted);
     cursor: pointer;
   }
   .well {
-    width: 48px;
-    height: 48px;
+    width: 50px;
+    height: 50px;
     border-radius: 50%;
     border: 1px solid var(--line);
-    grid-area: 1 / 1;
-  }
-  .n {
-    grid-area: 1 / 1;
-    font-size: 0.75rem;
-    font-weight: 650;
-    color: #fff;
-    mix-blend-mode: difference;
   }
   .slot input {
     position: absolute;
@@ -177,59 +144,30 @@
   .slot:focus-within {
     outline: 2px solid var(--ink);
     outline-offset: 2px;
-    border-radius: 50%;
-  }
-  .pals {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
-    gap: var(--s2);
+    border-radius: 12px;
   }
   .pal {
+    flex: none;
+    min-width: 92px;
     min-height: 56px;
     padding: var(--s2) var(--s3);
-    border-radius: var(--r-s);
+    border-radius: 14px;
     border: 1px solid var(--line);
     background: var(--surface);
     display: grid;
-    gap: 6px;
+    gap: 7px;
     text-align: left;
     align-content: center;
+    font-size: 0.86rem;
+    line-height: 1.2;
   }
   .pal[aria-pressed='true'] {
     border-color: var(--ink);
-    box-shadow: inset 0 0 0 0.5px var(--ink);
-  }
-  .bar {
-    height: 6px;
-    border-radius: 3px;
-  }
-  .pn {
-    font-size: 0.82rem;
-    line-height: 1.2;
-    overflow-wrap: anywhere;
-  }
-  .pal[aria-pressed='true'] .pn {
+    box-shadow: inset 0 0 0 1px var(--ink);
     font-weight: 650;
   }
-  .rows {
-    gap: 0;
-  }
-  .row {
-    display: flex;
-    align-items: center;
-    gap: var(--s3);
-    min-height: 56px;
-    border-bottom: 1px solid var(--line);
-  }
-  .rl {
-    flex: 1;
-  }
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--s2);
-  }
-  .actions .chip {
-    flex: 1 1 auto;
+  .band {
+    height: 7px;
+    border-radius: 4px;
   }
 </style>

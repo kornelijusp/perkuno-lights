@@ -37,9 +37,15 @@
 
 <style>
   .list {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: var(--s2);
+  }
+  .list .chip {
+    padding: 0 4px;
+  }
+  .ghost {
+    grid-column: 1 / -1;
   }
   .left {
     font-size: 0.88rem;

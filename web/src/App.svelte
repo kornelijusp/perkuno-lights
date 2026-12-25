@@ -6,10 +6,11 @@
   import Colors from './components/Colors.svelte';
   import Timer from './components/Timer.svelte';
   import Library from './components/Library.svelte';
-  import Tune from './components/Tune.svelte';
+  import Tuner from './components/Tuner.svelte';
   import Together from './components/Together.svelte';
   import UpdateDialog from './components/UpdateDialog.svelte';
-  import Remote from './components/Remote.svelte';
+  import Settings from './components/Settings.svelte';
+  import TogetherRow from './components/TogetherRow.svelte';
   import Share from './components/Share.svelte';
   import Schedule from './components/Schedule.svelte';
   import { RemoteClient, RemoteSession, isRemotePage, pairCodeFromHash, remoteUpload } from './lib/remote';
@@ -18,18 +19,19 @@
   import { WledClient, normalizeBase } from './lib/wled/client';
   import { currentLook } from './lib/catalog';
   import { lang, t } from './lib/i18n';
-  import type { AppLink } from './lib/applink';
+  import type { AppLink, PhoneLink } from './lib/applink';
 
   // Set only inside the phone app (Shell.svelte): how this decoration is reached and what the app needs to hear back.
   // It never changes while this page is shown: the app mounts a new page for another decoration or route.
   const props: { app?: AppLink | null } = $props();
   const app = untrack(() => props.app ?? null);
 
-  type Tab = 'home' | 'scenes' | 'tune';
+  type Tab = 'home' | 'scenes' | 'time' | 'set';
   const TABS: { id: Tab; icon: string; label: string }[] = [
-    { id: 'home', icon: 'home', label: t('home') },
+    { id: 'home', icon: 'sun', label: t('home') },
     { id: 'scenes', icon: 'grid', label: t('scenes') },
-    { id: 'tune', icon: 'sliders', label: t('tune') },
+    { id: 'time', icon: 'clock', label: t('time') },
+    { id: 'set', icon: 'gear', label: t('settings') },
   ];
 
   // Served by the relay (away from home): same page, requests go through the relay with this phone's token.
@@ -46,6 +48,7 @@
   const lockOn = $derived(!!device.info?.perkuno?.lock?.on);
   let tab = $state<Tab>(TABS.find((x) => x.id === app?.tab)?.id ?? 'home');
   let sheet: ReturnType<typeof Together> | undefined = $state();
+  let tuner: ReturnType<typeof Tuner> | undefined = $state();
   // a locked decoration at home: requests to it carry the session, and after the restart (sessions live in its RAM)
   // the phone signs in again; downloads from the update server go out unchanged
   const lockedFetch = local
@@ -161,6 +164,26 @@
     linking = phoneLinked ? 'idle' : 'failed';
     void device.refreshInfo();
   }
+  const phone = $derived<PhoneLink | null>(
+    app
+      ? {
+          signedIn: app.signedIn,
+          signIn: () => app.signIn(),
+          linked: phoneLinked,
+          state: linking,
+          link: () => void linkThisPhone(),
+          switched: (on) => {
+            app.switched(on);
+            if (on) autoTried = false;
+          },
+          unlinked: () => {
+            justLinked = false;
+            autoTried = true;
+            app.unlinked();
+          },
+        }
+      : null,
+  );
   const remoteUp = $derived(!!device.info?.perkuno?.remote?.on && !!device.info?.perkuno?.remote?.conn);
   $effect(() => {
     if (!app || session || !remoteUp || !app.known) return;
@@ -204,6 +227,8 @@
       : { name: '', stops: ['#ffb45a', '#ff7a59'], known: false },
   );
   const lookName = $derived(look.known ? look.name : t('custom'));
+  /** Another decoration can follow this one right now (a locked one knows only how many of the owner's own there are). */
+  const others = $derived(device.syncOn || device.peers.some((p) => p.ok) || (lockOn && (device.info?.perkuno?.lock?.peers ?? 0) > 0));
   // a locked decoration does not tell its name
   const shownName = $derived(device.info?.name?.trim() || app?.name || (device.locked ? 'Perkuno Lights' : device.name));
 </script>
@@ -211,26 +236,25 @@
 <div class="app">
   <header class="top">
     {#if app?.list}
-      <button class="icon-btn" data-act="list" aria-label={t('aList')} onclick={() => app.list?.()}><Icon name="back" size={22} /></button>
+      <button class="icon-btn back" data-act="list" aria-label={t('aList')} onclick={() => app.list?.()}><Icon name="back" size={22} /></button>
     {/if}
-    {#if session}
-      <span class="device-btn"><span class="dev-name">{link !== 'ready' ? 'Perkuno Lights' : device.status === 'loading' ? t('loading') : shownName}</span></span>
-      <span class="away"><Icon name="link" size={14} />{t('rBadge')}</span>
-    {:else}
-      <button class="device-btn" aria-haspopup="dialog" aria-label={t('chooseDevice')} onclick={() => sheet?.open()}>
-        <span class="dev-name">{device.status === 'loading' ? t('loading') : shownName}</span>
-        <Icon name="chevron" size={18} />
-      </button>
-    {/if}
-    {#if lockOn}<span class="away" data-badge="locked"><Icon name="lock" size={14} />{t('lockedBadge')}</span>{/if}
+    <div class="who">
+      {#if !session && !app && device.peers.length}
+        <button class="dev" aria-haspopup="dialog" aria-label={t('chooseDevice')} onclick={() => sheet?.open()}><span class="dev-name">{device.status === 'loading' ? t('loading') : shownName}</span><Icon name="chevron" size={18} /></button>
+      {:else}
+        <span class="dev-name">{session && link !== 'ready' ? 'Perkuno Lights' : device.status === 'loading' ? t('loading') : shownName}</span>
+      {/if}
+      <span class="st">
+        {#if session}<span class="away">{t('rBadge')}</span>{:else if app && device.state}<span class="place">{t('aHome')}</span>{/if}
+        {#if device.state}<span class="state">{device.state.on ? t('stateOn') : t('stateOff')}</span>{/if}
+        {#if lockOn}<span data-badge="locked"><Icon name="lock" size={14} /><span class="visually-hidden">{t('lockedBadge')}</span></span>{/if}
+      </span>
+    </div>
     {#if device.state}
-      <!-- sync with the other decorations here, always one tap away -->
-      <button class="together" data-act="sync" aria-haspopup="dialog" aria-pressed={device.syncOn} onclick={() => sheet?.open()}>
-        <Icon name="link" size={16} />{device.syncOn && device.together > 1 ? t('nTogether', { n: device.together }) : t('syncShort')}
+      <!-- the same place on every tab -->
+      <button class="power" aria-pressed={device.state.on} aria-label={device.state.on ? t('turnOff') : t('turnOn')} disabled={device.status === 'offline'} onclick={() => device.togglePower()}>
+        <Icon name="power" size={22} />
       </button>
-    {/if}
-    {#if app?.share && device.state && (phoneLinked || session)}
-      <button class="icon-btn" data-act="share" aria-haspopup="dialog" aria-label={t('share')} onclick={() => shareSheet?.open()}><Icon name="people" size={22} /></button>
     {/if}
   </header>
 
@@ -283,47 +307,28 @@
             <Icon name="refresh" size={18} /><span>{t('updAvailable', { v: updater.manifest.fw })}</span><span class="go">{t('updShow')}</span>
           </button>
         {/if}
-        <Hero {device} {lookName} stops={look.stops} />
+        <Hero {device} {lookName} stops={look.stops} ontune={() => tuner?.tune()} />
         <Favs {device} onall={() => show('scenes')} />
         <Colors {device} />
-        <Timer {device} />
+        {#if others}<TogetherRow {device} onopen={() => sheet?.open()} />{/if}
       {:else if tab === 'scenes'}
-        <Library {device} />
+        <Library {device} {lookName} ontune={() => tuner?.tune()} oncreate={() => tuner?.create()} />
+      {:else if tab === 'time'}
+        {#if device.info?.perkuno?.stored !== undefined}<Schedule {device} />{:else}<Timer {device} />{/if}
       {:else}
-        <Tune {device} {lookName} />
-        {#if device.info?.perkuno?.stored !== undefined}<Schedule {device} />{/if}
-        {#if updater.supported}
-          <div class="upd-row">
-            <span class="nm">{#if device.info?.perkuno?.model}<b class="model" data-model={device.info.perkuno.model.code}>{device.info.perkuno.model.name} · {device.info.perkuno.model.code}</b>{/if}{t('upd')} {device.info?.perkuno?.fw}
-              <small data-upd="status" role="status">
-                {#if updater.check === 'checking'}{t('updChecking')}
-                {:else if updater.check === 'latest'}{t('updLatest')}
-                {:else if updater.check === 'failed'}{t('updFailed')}
-                {:else if updater.manifest}{t('updAvailable', { v: updater.manifest.fw })}{/if}
-              </small>
-            </span>
-            {#if updater.manifest}
-              <button class="chip primary" data-act="update" onclick={() => updDialog?.open()}>{t('updShow')}</button>
-            {:else}
-              <button class="chip" data-act="check" disabled={updater.check === 'checking'} onclick={() => updater.run()}>{t('updCheck')}</button>
-            {/if}
-          </div>
-        {/if}
-        {#if !session}
-          <Remote
-            {device}
-            phone={app ? { signedIn: app.signedIn, signIn: () => app.signIn(), linked: phoneLinked, state: linking, link: linkThisPhone, switched: (on) => (app.switched(on), on && (autoTried = false)), unlinked: () => ((justLinked = false), (autoTried = true), app.unlinked()) } : null}
-          />
-        {/if}
-        <footer>
-          {#if session}
-            <button class="linkish" data-act="forget" onclick={forgetPhone}>{t(app ? 'rForgetAcc' : 'rForget')}</button>
-          {:else if !app}
-            <a href={device.base + '/settings'}>{t('advanced')}</a>
-            {#if fullUiHref}<a href={fullUiHref}>{t('fullWled')}</a>{/if}
-          {/if}
-          <span class="ver">WLED {device.info?.ver ?? ''} · UI {__APP_VERSION__}</span>
-        </footer>
+        <Settings
+          {device}
+          {updater}
+          {phone}
+          inApp={!!app}
+          away={!!session}
+          share={!!app?.share && (phoneLinked || !!session)}
+          fullUi={fullUiHref}
+          onshare={(view) => shareSheet?.open(view)}
+          onupdate={() => updDialog?.open()}
+          ontogether={others ? null : () => sheet?.open()}
+          onforget={forgetPhone}
+        />
       {/if}
     </main>
 
@@ -338,59 +343,99 @@
 </div>
 
 <Together bind:this={sheet} {device} onpick={pick} />
-{#if app?.share}<Share bind:this={shareSheet} share={app.share} />{/if}
+<Tuner bind:this={tuner} {device} {lookName} />
+{#if app?.share}<Share bind:this={shareSheet} share={app.share} device={shownName} />{/if}
 <UpdateDialog bind:this={updDialog} {updater} current={device.info?.perkuno?.fw ?? ''} />
 
 <style>
   .app {
     max-width: 520px;
     margin: 0 auto;
-    padding: max(var(--s3), var(--sa-top)) max(var(--s5), var(--sa-right)) calc(96px + var(--sa-bottom)) max(var(--s5), var(--sa-left));
+    padding: max(var(--s2), var(--sa-top)) max(var(--pad), var(--sa-right)) calc(var(--tabs-h) + var(--s5)) max(var(--pad), var(--sa-left));
     min-height: 100dvh;
   }
   .top {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: var(--s3);
-    min-height: 52px;
-    margin-bottom: var(--s4);
+    gap: var(--s2);
+    min-height: 56px;
+    margin-bottom: var(--s3);
   }
-  .device-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--s1);
-    min-height: 44px;
-    font-size: 1rem;
-    font-weight: 600;
-    letter-spacing: 0.01em;
+  .back {
+    margin-left: -13px;
+  }
+  .who {
+    flex: 1;
     min-width: 0;
-    margin-right: auto; /* stays next to the back button in the app */
+    line-height: 1.25;
+  }
+  .dev {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    max-width: 100%;
+    min-height: 44px;
+    margin-bottom: -10px;
+    text-align: left;
   }
   .dev-name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
+    font-size: 1.18rem;
+    font-weight: 650;
   }
-  .together {
-    flex: none;
-    min-height: 44px;
-    display: inline-flex;
+  .st {
+    display: flex;
     align-items: center;
-    gap: 6px;
-    font-size: 0.86rem;
     color: var(--muted);
+    font-size: 0.86rem;
+    min-height: 1.25em;
   }
-  .together[aria-pressed='true'] {
-    color: var(--text);
+  .place + .state,
+  .away + .state {
+    text-transform: lowercase;
+  }
+  .place + .state::before,
+  .away + .state::before {
+    content: '·';
+    margin: 0 5px;
+  }
+  .st [data-badge] {
+    display: inline-flex;
+    margin-left: 6px;
+  }
+  .power {
+    flex: none;
+    width: 52px;
+    height: 52px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    border: 1.5px solid var(--ink);
+    transition:
+      background 0.2s,
+      color 0.2s;
+  }
+  .power[aria-pressed='true'] {
+    background: var(--ink);
+    color: var(--ink-on);
+  }
+  .power:disabled {
+    opacity: 0.45;
   }
   .stack {
     display: grid;
-    gap: var(--s6);
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s5);
     transition: opacity 0.3s;
   }
   .stack[data-tab='scenes'] {
     gap: var(--s4);
+    padding-bottom: 72px; /* the bar above the tabs */
   }
   .dim {
     opacity: 0.55;
@@ -457,72 +502,23 @@
     text-decoration: underline;
     text-underline-offset: 3px;
   }
-  .upd-row {
-    display: flex;
-    align-items: center;
-    gap: var(--s3);
-    padding-top: var(--s4);
-    border-top: 1px solid var(--line);
-  }
-  .upd-row .nm {
-    flex: 1;
-    min-width: 0;
-    font-size: 0.92rem;
-  }
-  .upd-row small {
-    display: block;
-    color: var(--muted);
-    font-size: 0.82rem;
-    min-height: 1.2em;
-  }
-  footer {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 var(--s4);
-    align-items: center;
-    font-size: 0.86rem;
-  }
-  .away {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--s1);
-    color: var(--muted);
-    font-size: 0.82rem;
-  }
-  .linkish {
-    color: var(--muted);
-    min-height: 44px;
-    font-size: 0.86rem;
-    text-decoration: underline;
-    text-underline-offset: 3px;
-  }
-  footer a {
-    color: var(--muted);
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-    text-underline-offset: 3px;
-  }
-  .ver {
-    margin-left: auto;
-    color: var(--muted);
-    font-size: 0.76rem;
-  }
   .tabs {
     position: fixed;
     left: 0;
     right: 0;
     bottom: 0;
+    z-index: 2;
     display: flex;
     justify-content: center;
-    gap: var(--s2);
-    padding: var(--s2) var(--s4) max(var(--s2), var(--sa-bottom));
+    height: var(--tabs-h);
+    padding: 4px var(--s1) var(--sa-bottom);
     background: var(--bg);
     border-top: 1px solid var(--line);
   }
   .tabs button {
     flex: 1;
-    max-width: 150px;
+    max-width: 130px;
+    min-width: 0;
     min-height: 56px;
     display: grid;
     justify-items: center;
@@ -533,10 +529,6 @@
   }
   .tabs [aria-current='page'] {
     color: var(--text);
-    font-weight: 650;
-  }
-  .model {
-    display: block;
     font-weight: 650;
   }
 </style>

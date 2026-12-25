@@ -7,11 +7,15 @@
 
   let { device }: { device: Device } = $props();
 
+  // One row; the other colours are under "+" and in the scene group "single colours".
+  const ROW = ['warm', 'white', 'red', 'gold', 'green', 'blue'];
+  const row = SWATCHES.filter((s) => ROW.includes(s.id));
+
   const current = $derived(device.seg?.col?.[0]);
   const fx = $derived(device.seg?.fx ?? 0);
   // Mark a colour only when the strip really shows it (not while a palette scene runs).
   const visible = $derived(colorVisible(fx, device.seg?.pal ?? 0, parseFxData(device.fxdata[fx], fx), device.palettes));
-  const isSwatch = $derived(SWATCHES.some((s) => sameColor(s.rgb, current)));
+  const isSwatch = $derived(row.some((s) => sameColor(s.rgb, current)));
 </script>
 
 <section class="section" aria-labelledby="color-h">
@@ -19,7 +23,7 @@
     <h2 id="color-h">{t('color')}</h2>
   </div>
   <div class="swatches">
-    {#each SWATCHES as s (s.id)}
+    {#each row as s (s.id)}
       <button
         class="sw"
         style="--c:{toHex(s.rgb)}"
@@ -39,10 +43,9 @@
 
 <style>
   .swatches {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
-    gap: var(--s3) var(--s1);
-    justify-items: center;
+    display: flex;
+    justify-content: space-between;
+    margin: 0 -4px; /* the visible circle is smaller than the touch area */
   }
   .sw {
     position: relative;
@@ -55,8 +58,8 @@
   /* The visible swatch is smaller than the 44 px touch target. */
   .sw::before {
     content: '';
-    width: 32px;
-    height: 32px;
+    width: 36px;
+    height: 36px;
     border-radius: 50%;
     background: var(--c);
     border: 1px solid rgba(0, 0, 0, 0.1);

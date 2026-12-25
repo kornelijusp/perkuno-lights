@@ -35,6 +35,8 @@
   let editing = $state(false);
   let powering = $state(false);
   let powerMsg = $state<string | null>(null);
+  /** A search the owner asked for has ended without a new decoration. */
+  let nothingNew = $state(false);
   const groups = $derived(byRoom(saved));
   const rooms = $derived([...new Set(saved.map((d) => (d.room ?? '').trim()).filter(Boolean))]);
 
@@ -366,6 +368,16 @@
     powerMsg = t(on ? 'pwOnDone' : 'pwOffDone', { n: results.filter(Boolean).length, m: list.length });
     powering = false;
   }
+  async function findNew() {
+    nothingNew = false;
+    await search();
+    nothingNew = !fresh.length;
+  }
+  /** Where the decoration is reached and whether it is on, in words. */
+  function status(d: Saved, id: string, place: string): string {
+    if (opening === id) return t('aOpening');
+    return d.id in states ? `${place} · ${(states[d.id] ? t('stateOn') : t('stateOff')).toLowerCase()}` : place;
+  }
   /** One decoration, from the list. */
   async function toggle(d: Saved) {
     const on = !states[d.id];
@@ -494,6 +506,7 @@
   <div class="shell" data-shell={searching ? 'searching' : 'idle'} data-signed={signedIn ? 'in' : 'out'}>
     <header>
       <h1>{t('aTitle')}</h1>
+      {#if saved.length}<button class="link-btn" data-act="arrange" aria-pressed={editing} onclick={() => (editing = !editing)}>{editing ? t('done') : t('manage')}</button>{/if}
       <button class="icon-btn acct" data-act="account" aria-label={signedIn ? t('aAccount') + ': ' + email : t('aSignIn')} onclick={() => (screen = 'account')}>
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"
           ><circle cx="12" cy="8.5" r="3.5" /><path d="M5 20c1.2-3.6 4-5.5 7-5.5s5.8 1.9 7 5.5" /></svg
@@ -502,11 +515,10 @@
       </button>
     </header>
 
-    {#if saved.length + remoteOnly.length > 1}
-      <div class="allbar">
-        <button class="chip" data-act="all-on" disabled={powering} onclick={() => power(everything(), true)}><Icon name="sun" size={18} />{t('pwAllOn')}</button>
-        <button class="chip" data-act="all-off" disabled={powering} onclick={() => power(everything(), false)}><Icon name="power" size={18} />{t('pwAllOff')}</button>
-        <button class="chip arrange" class:primary={editing} data-act="arrange" aria-pressed={editing} onclick={() => (editing = !editing)}>{editing ? t('pwDone') : t('pwArrange')}</button>
+    {#if saved.length + remoteOnly.length > 1 && !editing}
+      <div class="two">
+        <button class="chip" data-act="all-on" disabled={powering} onclick={() => power(everything(), true)}>{t('pwAllOn')}</button>
+        <button class="chip" data-act="all-off" disabled={powering} onclick={() => power(everything(), false)}>{t('pwAllOff')}</button>
       </div>
     {/if}
     {#snippet sw(d: Saved)}
@@ -517,74 +529,79 @@
     {#if powerMsg}<p class="note" role="status" data-power-msg>{powerMsg}</p>{/if}
 
     {#each groups as g (g.room)}
-      {#if g.room}
-        <div class="room" data-room={g.room}>
-          <h2>{g.room}</h2>
-          <button class="mini" data-act="room-on" disabled={powering} onclick={() => power(g.items, true)}>{t('pwOn')}</button>
-          <button class="mini" data-act="room-off" disabled={powering} onclick={() => power(g.items, false)}>{t('pwOff')}</button>
-        </div>
-      {/if}
-      <div class="list">
-        {#each g.items as d, i (d.id)}
-          {@const home = found.some((f) => f.id === d.id)}
-          {@const away = signedIn && inAccount(d)}
-          <div class="item-wrap">
-            <button class="item" data-dev={d.id} disabled={!!opening} onclick={() => open(d.id)}>
-              <span class="ic"><Icon name={home || away ? 'sparkle' : 'offline'} size={20} /></span>
-              <span class="nm">
-                {d.name}
-                <small>{opening === d.id ? t('aOpening') : home ? (found.find((f) => f.id === d.id)?.locked ? t('lockedBadge') : t('aHome')) : away && linked.find((l) => l.id === d.rid)?.online ? t('rBadge') : searching ? '' : t('offline')}</small>
-              </span>
-            </button>
-            {@render sw(d)}
+      <section class="section" data-room={g.room || undefined}>
+        {#if g.room}
+          <div class="section-head">
+            <h2>{g.room}</h2>
+            {#if groups.length > 1 && !editing}
+              <button class="link-btn" data-act="room-on" disabled={powering} onclick={() => power(g.items, true)}>{t('turnOn')}</button>
+              <button class="link-btn" data-act="room-off" disabled={powering} onclick={() => power(g.items, false)}>{t('turnOff')}</button>
+            {/if}
           </div>
-          {#if editing}
-            <div class="edit" data-edit={d.id}>
-              <button class="icon-btn up" aria-label={t('pwUp')} disabled={i === 0} onclick={() => (saved = store.move(d.id, -1))}><Icon name="chevron" size={20} /></button>
-              <button class="icon-btn" aria-label={t('pwDown')} disabled={i === g.items.length - 1} onclick={() => (saved = store.move(d.id, 1))}><Icon name="chevron" size={20} /></button>
-              <select aria-label={t('pwRoom')} value={d.room ?? ''} onchange={(e) => setRoom(d, e.currentTarget.value)}>
-                <option value="">{t('pwNoRoom')}</option>
-                {#each rooms as r (r)}<option value={r}>{r}</option>{/each}
-                <option value="__new">{t('pwNewRoom')}</option>
-              </select>
-              <button class="icon-btn" data-act="forget-dev" aria-label={t('pwForget')} onclick={() => forget(d)}><Icon name="trash" size={20} /></button>
+        {/if}
+        <div class="grp">
+          {#each g.items as d, i (d.id)}
+            {@const at = found.find((f) => f.id === d.id)}
+            {@const away = signedIn && inAccount(d) && !!linked.find((l) => l.id === d.rid)?.online}
+            <div class="dev" data-row={d.id}>
+              <div class="rw">
+                <button class="open" data-dev={d.id} disabled={!!opening} onclick={() => open(d.id)}>
+                  <b>{d.name}</b>
+                  <small>{at ? status(d, d.id, at.locked ? `${t('aHome')} · ${t('lockedBadge').toLowerCase()}` : t('aHome')) : away ? status(d, d.id, t('rBadge')) : opening === d.id ? t('aOpening') : searching ? t('aLooking') : t('offline')}</small>
+                </button>
+                {@render sw(d)}
+              </div>
+              {#if editing}
+                <div class="edit" data-edit={d.id}>
+                  <select aria-label={t('pwRoom')} value={d.room ?? ''} onchange={(e) => setRoom(d, e.currentTarget.value)}>
+                    <option value="">{t('pwNoRoom')}</option>
+                    {#each rooms as r (r)}<option value={r}>{r}</option>{/each}
+                    <option value="__new">{t('pwNewRoom')}</option>
+                  </select>
+                  <button class="icon-btn up" aria-label={t('pwUp')} disabled={i === 0} onclick={() => (saved = store.move(d.id, -1))}><Icon name="chevron" size={20} /></button>
+                  <button class="icon-btn" aria-label={t('pwDown')} disabled={i === g.items.length - 1} onclick={() => (saved = store.move(d.id, 1))}><Icon name="chevron" size={20} /></button>
+                  <button class="icon-btn del" data-act="forget-dev" aria-label={t('pwForget')} onclick={() => forget(d)}><Icon name="trash" size={20} /></button>
+                </div>
+              {/if}
+              {#if unreachable === d.id}<p class="note why" role="alert">{signedIn ? t('aAwayOff') : t('aNeedAccount')}</p>{/if}
             </div>
-          {/if}
-          {#if unreachable === d.id}<p class="note" role="alert">{signedIn ? t('aAwayOff') : t('aNeedAccount')}</p>{/if}
-        {/each}
-      </div>
+          {/each}
+        </div>
+      </section>
     {/each}
     {#if remoteOnly.length}
-      <div class="list">
+      <div class="grp">
         {#each remoteOnly as l (l.id)}
-          <div class="item-wrap">
-            <button class="item" data-remote-dev={l.id} disabled={!!opening} onclick={() => open('r:' + l.id)}>
-              <span class="ic"><Icon name={l.online ? 'sparkle' : 'offline'} size={20} /></span>
-              <span class="nm">{l.name || 'Perkuno'}<small>{opening === 'r:' + l.id ? t('aOpening') : l.online ? t('rBadge') : t('offline')}</small></span>
-            </button>
-            {@render sw({ id: 'r:' + l.id, name: l.name || 'Perkuno', ip: '', rid: l.id })}
+          {@const d = { id: 'r:' + l.id, name: l.name || 'Perkuno', ip: '', rid: l.id }}
+          <div class="dev">
+            <div class="rw">
+              <button class="open" data-remote-dev={l.id} disabled={!!opening} onclick={() => open(d.id)}>
+                <b>{d.name}</b><small>{status(d, d.id, l.online ? t('rBadge') : t('offline'))}</small>
+              </button>
+              {@render sw(d)}
+            </div>
+            {#if unreachable === d.id}<p class="note why" role="alert">{t('offline')}</p>{/if}
           </div>
-          {#if unreachable === 'r:' + l.id}<p class="note" role="alert">{t('offline')}</p>{/if}
         {/each}
       </div>
     {/if}
 
     {#if fresh.length}
-      <h2>{t('aNew')}</h2>
-      <div class="list">
-        {#each fresh as f (f.id)}
-          <div class="item-wrap">
-            <button class="item" data-new={f.id} disabled={!!opening} onclick={() => add(f.ip)}>
-              <span class="ic"><Icon name="sparkle" size={20} /></span>
-              <span class="nm">{f.name || 'Perkuno'}<small>{f.locked ? t('lockedBadge') : t('aHome')}</small></span>
+      <section class="section">
+        <h2>{t('aNew')}</h2>
+        <div class="grp">
+          {#each fresh as f (f.id)}
+            <button class="rw" data-new={f.id} disabled={!!opening} onclick={() => add(f.ip)}>
+              <span class="nm"><b>{f.name || 'Perkuno'}</b><small>{f.locked ? t('lockedBadge') : t('aHome')}</small></span>
+              <span class="add">{t('add')}</span>
             </button>
-          </div>
-        {/each}
-      </div>
+          {/each}
+        </div>
+      </section>
     {/if}
 
     {#if searching}
-      <p class="note" role="status"><span class="spinner" aria-hidden="true"></span>{t('aSearching')}</p>
+      <p class="note busy" role="status"><span class="spinner" aria-hidden="true"></span>{t('aSearching')}</p>
     {:else}
       {#if !saved.length && !fresh.length && !remoteOnly.length}
         <div class="empty">
@@ -592,8 +609,10 @@
           <p class="title">{t('aNone')}</p>
           <p class="note">{denied ? t('aDenied') : t('aNoneHint')}</p>
         </div>
+      {:else if nothingNew}
+        <p class="note" role="status" data-nothing-new>{denied ? t('aDenied') : t('aNoNew')}</p>
       {/if}
-      <button class="chip" data-act="search" onclick={() => search()}><Icon name="refresh" size={18} />{t('aAgain')}</button>
+      <button class="chip wide" data-act="search" onclick={findNew}>{#if saved.length + remoteOnly.length}<Icon name="plus" size={18} />{t('aAdd')}{:else}<Icon name="refresh" size={18} />{t('aAgain')}{/if}</button>
     {/if}
   </div>
 {/if}
@@ -602,18 +621,27 @@
   .shell {
     max-width: 520px;
     margin: 0 auto;
-    padding: max(var(--s3), var(--sa-top)) max(var(--s5), var(--sa-right)) calc(var(--s6) + var(--sa-bottom))
-      max(var(--s5), var(--sa-left));
+    padding: max(var(--s2), var(--sa-top)) max(var(--pad), var(--sa-right)) calc(var(--s6) + var(--sa-bottom))
+      max(var(--pad), var(--sa-left));
     min-height: 100dvh;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     align-content: start;
-    gap: var(--s4);
+    gap: var(--s5);
   }
   header {
-    min-height: 52px;
+    min-height: 56px;
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: var(--s2);
+  }
+  h1 {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    font-size: 1.45rem;
+    font-weight: 650;
+    line-height: 1.2;
   }
   .acct {
     position: relative;
@@ -630,22 +658,43 @@
     background: #2e9d5b;
     border: 1.5px solid var(--bg);
   }
-  h1 {
-    margin: 0;
-    font-size: 1.4rem;
-    font-weight: 600;
-    letter-spacing: 0.01em;
+  .two {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
   }
-  h2 {
-    margin: var(--s3) 0 0;
-    font-size: 0.86rem;
-    font-weight: 500;
-    color: var(--muted);
+  .wide {
+    width: 100%;
+    min-height: 48px;
   }
-  .note {
-    margin: 0;
-    color: var(--muted);
-    font-size: 0.9rem;
+  .section-head {
+    gap: var(--s4);
+  }
+  .section-head h2 {
+    margin-right: auto;
+  }
+  .dev + .dev {
+    border-top: 1px solid var(--line);
+  }
+  .open {
+    flex: 1;
+    min-width: 0;
+    min-height: 48px;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  b {
+    font-weight: 650;
+  }
+  .add {
+    flex: none;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .why {
+    padding-bottom: var(--s3);
+  }
+  .busy {
     display: flex;
     align-items: center;
     gap: var(--s3);
@@ -663,64 +712,39 @@
     color: var(--text);
     font-weight: 600;
   }
-  .chip {
-    justify-self: start;
-  }
-  .allbar {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--s2);
-  }
-  .allbar .arrange {
-    margin-left: auto;
-  }
-  .room {
-    display: flex;
-    align-items: center;
-    gap: var(--s2);
-    margin-top: var(--s3);
-  }
-  .room h2 {
-    margin: 0;
-    flex: 1;
-    color: var(--text);
-    font-size: 0.95rem;
-    font-weight: 600;
-  }
-  .mini {
-    min-height: 44px;
-    padding: 0 var(--s3);
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    background: var(--surface);
-    color: var(--text);
-    font: inherit;
-    font-size: 0.86rem;
-  }
   .edit {
     display: flex;
     align-items: center;
-    gap: var(--s2);
-    padding: 0 0 var(--s2) var(--s5);
+    padding-bottom: var(--s2);
+  }
+  .edit .up {
+    margin-left: var(--s1);
   }
   .edit .up :global(svg) {
     transform: rotate(180deg);
+  }
+  .edit .icon-btn:disabled {
+    opacity: 0.3;
   }
   .edit select {
     flex: 1;
     min-width: 0;
     min-height: 44px;
-    border: 1px solid var(--line);
-    border-radius: var(--r-s);
-    background: var(--surface);
+    border: 0;
+    border-radius: 12px;
+    background: var(--soft);
     color: var(--text);
     font: inherit;
-    padding: 0 var(--s2);
+    font-size: 0.94rem;
+    padding: 0 10px;
+  }
+  .del {
+    color: var(--danger);
   }
   .pw {
     flex: none;
-    width: 44px;
-    height: 44px;
+    width: 48px;
+    height: 48px;
     display: grid;
     place-items: center;
     border: 1.5px solid var(--line);

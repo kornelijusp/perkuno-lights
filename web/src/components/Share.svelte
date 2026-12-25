@@ -1,12 +1,13 @@
 <script lang="ts">
   // Sharing a decoration with family members and the owner's "Only my account" lock (phone app only).
-  // Who may do what is decided by the relay (relay/server.mjs); this sheet only shows it and asks.
+  // Two screens opened from the settings: the people, and the lock. Who may do what is decided by the relay
+  // (relay/server.mjs); this only shows it and asks.
   import Icon from './Icon.svelte';
   import type { Share } from '../lib/applink';
   import type { Members } from '../lib/account';
   import { t } from '../lib/i18n';
 
-  let { share }: { share: Share } = $props();
+  let { share, device }: { share: Share; device: string } = $props();
 
   let dialog: HTMLDialogElement | undefined = $state();
   let data = $state<Members | null>(null);
@@ -15,7 +16,10 @@
   let busy = $state(false);
   let msg = $state<string | null>(null);
 
-  export async function open() {
+  let view = $state<'people' | 'lock'>('people');
+
+  export async function open(what: 'people' | 'lock') {
+    view = what;
     msg = null;
     dialog?.showModal();
     await load();
@@ -74,102 +78,86 @@
   }
 
   let owner = $state(true);
+  const role = (r: string) => (r === 'owner' ? t('shOwner') : t('shMember'));
 </script>
 
-<dialog bind:this={dialog} aria-labelledby="sh-h" data-sheet="share" onclick={(e) => e.target === dialog && dialog?.close()}>
-  <div class="head">
-    <h3 id="sh-h">{t('shTitle')}</h3>
-    <button class="icon-btn" aria-label={t('close')} onclick={() => dialog?.close()}><Icon name="close" size={22} /></button>
-  </div>
+<dialog bind:this={dialog} class="page" aria-labelledby="sh-h" data-sheet="share" data-view={view}>
+  <header>
+    <button class="icon-btn back" data-act="share-close" aria-label={t('aBack')} onclick={() => dialog?.close()}><Icon name="back" size={22} /></button>
+    <!-- svelte-ignore a11y_autofocus -->
+    <h3 id="sh-h" tabindex="-1" autofocus>{view === 'people' ? t('people') : t('lockTitle')}<small>{device}</small></h3>
+  </header>
 
   {#if loading && !data}
-    <p class="note" role="status"><span class="spinner" aria-hidden="true"></span>{t('loading')}</p>
-  {:else if data}
-    <div class="list" data-members={data.members.length}>
+    <p class="note" role="status">{t('loading')}</p>
+  {:else if !data}
+    <p class="note" role="alert">{t('shFailed')}</p>
+  {:else if view === 'people'}
+    <div class="grp" data-members={data.members.length}>
       {#each data.members as m (m.id)}
-        <div class="row" data-member={m.email}>
-          <span class="nm">{m.email || '—'}{#if m.me}<em> · {t('shYou')}</em>{/if}<small>{m.role === 'owner' ? t('shOwner') : t('shMember')}</small></span>
-          {#if m.me || m.role !== 'owner'}
-            <button class="linkish" data-act={m.me ? 'leave' : 'remove'} disabled={busy} onclick={() => remove(m.id, m.email, m.me)}>{m.me ? t('shLeave') : t('shRemove')}</button>
-          {/if}
+        <div class="rw" data-member={m.email}>
+          <span class="nm">{m.email || '—'}<small>{m.me ? `${t('shYou')} · ${role(m.role).toLowerCase()}` : role(m.role)}</small></span>
+          {#if !m.me && m.role !== 'owner'}<button class="link-btn danger" data-act="remove" disabled={busy} onclick={() => remove(m.id, m.email, false)}>{t('shRemove')}</button>{/if}
         </div>
       {/each}
       {#each data.invites as mail (mail)}
-        <div class="row" data-invite={mail}>
+        <div class="rw" data-invite={mail}>
           <span class="nm">{mail}<small>{t('shInvited')}</small></span>
-          <button class="linkish" data-act="cancel" disabled={busy} onclick={() => cancel(mail)}>{t('shCancel')}</button>
+          <button class="link-btn" data-act="cancel" disabled={busy} onclick={() => cancel(mail)}>{t('shCancel')}</button>
         </div>
       {/each}
     </div>
 
-    <form class="invite" novalidate onsubmit={invite}>
-      <label for="sh-email">{t('shInviteLabel')}</label>
+    <form class="section" novalidate onsubmit={invite}>
+      <h2><label for="sh-email">{t('shInviteLabel')}</label></h2>
       <div class="line">
         <input id="sh-email" type="email" autocomplete="off" autocapitalize="off" spellcheck="false" bind:value={email} placeholder="vardas@pastas.lt" />
         <button class="chip primary" data-act="invite" disabled={busy || !email.trim()}>{t('shInviteBtn')}</button>
       </div>
+      {#if msg}<p class="err" role="alert">{msg}</p>{/if}
       <p class="note">{t('shInviteHint')}</p>
     </form>
 
-    <div class="lock">
-      <Icon name="lock" size={22} />
-      <span class="nm">{t('lockTitle')}<small>{owner ? t('lockHint') : t('lockOwnerOnly')}</small></span>
-      <button class="switch" role="switch" data-sw="lock" aria-checked={data.locked} aria-label={t('lockTitle')} disabled={busy || !owner} onclick={toggleLock}></button>
-    </div>
-    {#if owner}<p class="note">{t('lockReset')}</p>{/if}
+    {#each data.members.filter((m) => m.me) as m (m.id)}
+      <div class="grp">
+        <button class="rw" data-act="leave" disabled={busy} onclick={() => remove(m.id, m.email, true)}><span class="nm danger">{t('shLeave')}<small>{t('shLeaveHint')}</small></span></button>
+      </div>
+    {/each}
   {:else}
-    <p class="note" role="alert">{t('shFailed')}</p>
+    <div class="grp">
+      <div class="rw">
+        <span class="nm">{t('lockSwitch')}<small>{data.locked ? t('lockIsOn') : t('lockIsOff')}</small></span>
+        <button class="switch" role="switch" data-sw="lock" aria-checked={data.locked} aria-label={t('lockTitle')} disabled={busy || !owner} onclick={toggleLock}></button>
+      </div>
+    </div>
+    {#if msg}<p class="err" role="alert">{msg}</p>{/if}
+    <p class="note">{owner ? t('lockHint') : t('lockOwnerOnly')}</p>
+    {#if owner}<p class="note">{t('lockReset')}</p>{/if}
   {/if}
-  {#if msg}<p class="err" role="alert">{msg}</p>{/if}
 </dialog>
 
 <style>
-  dialog[open] {
-    display: grid;
-    gap: var(--s4);
-  }
-  .head {
+  header {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: var(--s2);
+    min-height: 56px;
+  }
+  .back {
+    margin-left: -13px;
   }
   h3 {
-    margin: 0;
-    font-size: 1.1rem;
-    font-weight: 600;
-  }
-  .list {
-    display: grid;
-  }
-  .row,
-  .lock {
-    display: flex;
-    align-items: center;
-    gap: var(--s3);
-    padding: var(--s3) 0;
-    border-bottom: 1px solid var(--line);
-  }
-  .nm {
     flex: 1;
     min-width: 0;
-    display: grid;
-    overflow-wrap: anywhere;
-  }
-  .nm em {
-    font-style: normal;
-    color: var(--muted);
+    font-size: 1.18rem;
+    font-weight: 650;
+    line-height: 1.2;
   }
   small {
+    display: block;
     color: var(--muted);
-    font-size: 0.82rem;
-  }
-  .invite {
-    display: grid;
-    gap: var(--s2);
-  }
-  .invite label {
-    font-size: 0.86rem;
-    color: var(--muted);
+    font-size: 0.84rem;
+    font-weight: 400;
   }
   .line {
     display: flex;
@@ -178,52 +166,19 @@
   .line input {
     flex: 1;
     min-width: 0;
-    min-height: 44px;
+    min-height: 48px;
     padding: 0 var(--s3);
     border: 1px solid var(--line);
     border-radius: var(--r-s);
-    font: inherit;
     background: var(--surface);
-    color: var(--text);
+    font-size: 1rem;
   }
-  .lock {
-    border-bottom: none;
-  }
-  .note {
-    margin: 0;
-    color: var(--muted);
-    font-size: 0.86rem;
-    display: flex;
-    gap: var(--s2);
-    align-items: center;
+  .danger,
+  .err {
+    color: var(--danger);
   }
   .err {
     margin: 0;
-    color: var(--danger);
-    font-size: 0.9rem;
-  }
-  .linkish {
-    background: none;
-    border: none;
-    color: var(--text);
-    text-decoration: underline;
-    font: inherit;
-    font-size: 0.88rem;
-    padding: var(--s2);
-    min-height: 44px;
-    cursor: pointer;
-  }
-  .spinner {
-    width: 16px;
-    height: 16px;
-    border-radius: 50%;
-    border: 1.5px solid var(--line);
-    border-top-color: var(--ink);
-    animation: spin 0.9s linear infinite;
-  }
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
+    font-size: 0.92rem;
   }
 </style>

@@ -5,7 +5,6 @@ import { EFFECTS, SCENES, inSeason, presetList } from './catalog';
 export interface LookItem {
   key: string;
   name: string;
-  icon: string;
   stops: string[];
   note?: 'playlist' | 'music';
   presetId?: number;
@@ -21,7 +20,6 @@ export function sceneItems(effectNames: string[], withSound: boolean, lang: 'lt'
   return list.map((s, i) => ({ s, i })).sort((a, b) => rank(a.s) - rank(b.s) || a.i - b.i).map(({ s }) => s).map((s) => ({
     key: `s:${s.id}`,
     name: lang === 'lt' ? s.lt : s.en,
-    icon: s.icon,
     stops: s.preview,
     note: s.sound ? 'music' : undefined,
     group: s.group ?? 'cozy',
@@ -33,7 +31,6 @@ export function effectItems(effectNames: string[], withSound: boolean, lang: 'lt
   return EFFECTS.filter((e) => (withSound || !e.sound) && effectNames.includes(e.name)).map((e) => ({
     key: `e:${e.name}`,
     name: lang === 'lt' ? e.lt : e.en,
-    icon: e.icon,
     stops: [],
     note: e.sound ? 'music' : undefined,
   }));
@@ -43,12 +40,18 @@ export function presetItems(presets: Presets): LookItem[] {
   return presetList(presets).map((p) => ({
     key: `p:${p.id}`,
     name: p.name,
-    icon: 'bookmark',
     stops: p.preview,
     note: p.playlist ? 'playlist' : undefined,
     presetId: p.id,
   }));
 }
+
+/** Everything that can be a favourite on this decoration. */
+export const allItems = (d: { effects: string[]; hasSound: boolean; presets: Presets }, lang: 'lt' | 'en'): LookItem[] => [
+  ...sceneItems(d.effects, d.hasSound, lang),
+  ...effectItems(d.effects, d.hasSound, lang),
+  ...presetItems(d.presets),
+];
 
 /** Favourites in the owner's order; keys whose scene, effect or preset no longer exists are skipped. */
 export function pickItems(keys: string[], all: LookItem[]): LookItem[] {
@@ -58,3 +61,10 @@ export function pickItems(keys: string[], all: LookItem[]): LookItem[] {
 
 export const gradient = (stops: string[]) =>
   stops.length ? `linear-gradient(135deg, ${(stops.length > 1 ? stops : [stops[0], stops[0]]).join(', ')})` : 'none';
+
+/** Colours of the small lights on a tile. Near-black stops would look like dead lights, so they are left out; no colours = grey lights. */
+export function lampColors(stops: string[], n: number): string[] {
+  const bright = stops.filter((c) => Math.max(...[1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16))) >= 70);
+  const use = bright.length ? bright : ['#a8a29a'];
+  return Array.from({ length: n }, (_, i) => use[i % use.length]);
+}

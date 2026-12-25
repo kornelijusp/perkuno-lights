@@ -1,8 +1,5 @@
 <script lang="ts">
-  import Icon from './Icon.svelte';
-
   let {
-    icon,
     label,
     value,
     min = 0,
@@ -12,7 +9,6 @@
     warm = false,
     oninput,
   }: {
-    icon: string;
     label: string;
     value: number;
     min?: number;
@@ -27,7 +23,7 @@
 </script>
 
 <label class="sl">
-  <span class="r"><Icon name={icon} size={18} /><span class="n">{label}</span><span class="v" aria-hidden="true">{text}</span></span>
+  <span class="r"><span class="n">{label}</span><span class="v" aria-hidden="true">{text}</span></span>
   <input
     class="line-range"
     class:warm

@@ -40,3 +40,12 @@ export const SWATCHES: { id: string; rgb: RGB }[] = [
   { id: 'violet', rgb: [150, 0, 255] },
   { id: 'pink', rgb: [255, 30, 110] },
 ];
+
+/** Where on the warm–cool scale a colour lies (the opposite of whiteAt); null when it is not a white. */
+export function whiteOf(c: RGB | undefined): number | null {
+  if (!c) return null;
+  const off = (t: number) => whiteAt(t).reduce((d, v, i) => d + Math.abs(v - c[i]), 0);
+  let best = 0;
+  for (let t = 1; t <= 100; t++) if (off(t) < off(best)) best = t;
+  return off(best) < 6 ? best : null;
+}

@@ -44,6 +44,17 @@ export interface AppLink {
   share: Share | null;
 }
 
+/** Linking the signed-in account with the open decoration at home (App.svelte → settings screen). */
+export interface PhoneLink {
+  signedIn: boolean;
+  signIn(): void;
+  linked: boolean;
+  state: 'idle' | 'busy' | 'failed';
+  link(): void;
+  switched(on: boolean): void;
+  unlinked(): void;
+}
+
 export interface Share {
   role: 'owner' | 'member';
   members(): Promise<import('./account').Members | null>;

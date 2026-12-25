@@ -2,7 +2,7 @@
   "name": "led-valdymas-web",
   "private": true,
   "license": "EUPL-1.2",
-  "version": "0.15.1",
+  "version": "0.16.0",
   "type": "module",
   "description": "Paprastas WLED valdymo UI dekoracijoms (veikia pa\u010diame valdiklyje)",
   "scripts": {

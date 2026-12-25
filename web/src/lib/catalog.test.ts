@@ -184,13 +184,13 @@ describe('holiday and season scenes', () => {
   it('the library: 50+ scenes, every one in a known group, unique ids, real effects and palettes', () => {
     expect(SCENES.length).toBeGreaterThanOrEqual(50);
     expect(new Set(SCENES.map((s) => s.id)).size).toBe(SCENES.length);
-    const groups = new Set(SCENE_GROUPS.map((g) => g.id));
+    const groups = new Set(SCENE_GROUPS);
     for (const s of SCENES) {
       expect(groups.has(s.group!), s.id).toBe(true);
       expect(wled.effects, s.id).toContain(s.fx);
       if (s.pal) expect(wled.palettes, s.id).toContain(s.pal);
     }
-    for (const g of SCENE_GROUPS) expect(SCENES.some((s) => s.group === g.id), g.id).toBe(true);
+    for (const g of SCENE_GROUPS) expect(SCENES.some((s) => s.group === g), g).toBe(true);
   });
   it('the Lithuanian flag scene is recognised as active, and a different colour is not', () => {
     const lt = SCENES.find((s) => s.id === 'lithuania')!;

@@ -71,7 +71,7 @@ WLED's own "Auto update" button on that page does not work for this repository (
 
 ## Lietuviškai
 Paprastas ir gražus Perkuno LED dekoracijų valdymo puslapis, veikiantis ant stabilaus WLED. UI įdėtas į firmware,
-todėl išlieka ir po gamyklinio atstatymo. Dingus elektrai dekoracija grįžta į paskutinę būseną. Valdymas namų Wi-Fi tinkle; nuo 0.6.1 pasirinktinai ir ne namuose („Derinimas“ → „Valdymas ne namuose“, numatyta išjungta, susiejimas be paskyros – nuoroda arba QR). Pilnas WLED – adresu `/?wled`.
+todėl išlieka ir po gamyklinio atstatymo. Dingus elektrai dekoracija grįžta į paskutinę būseną. Valdymas namų Wi-Fi tinkle; nuo 0.6.1 pasirinktinai ir ne namuose („Nustatymai“ → „Valdymas ne namuose“, numatyta išjungta, susiejama programėlėje „Perkuno Lights“ su paskyra). Pilnas WLED – adresu `/?wled`.
 
 ## License
 [EUPL-1.2](LICENSE), copyright notices in [NOTICE](NOTICE). WLED itself is EUPL-1.2, © Christian Schwinne and individual WLED contributors.

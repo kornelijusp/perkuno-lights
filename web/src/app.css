@@ -25,6 +25,8 @@
   --s4: 16px;
   --s5: 24px;
   --s6: 32px;
+  --pad: 22px;
+  --tabs-h: calc(65px + var(--sa-bottom));
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
   font-size: 16px;
   line-height: 1.4;
@@ -82,9 +84,15 @@ button {
   outline-offset: 3px;
 }
 
+/* Windows give the focus to their heading, so no button looks chosen when they open. */
+[tabindex='-1']:focus-visible {
+  outline: none;
+}
+
 /* Section = a quiet block with a small label, no card around it. */
 .section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s3);
 }
 
@@ -98,18 +106,87 @@ button {
 
 h2 {
   margin: 0;
-  font-size: 0.74rem;
-  font-weight: 500;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
+  font-size: 1rem;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.note {
+  margin: 0;
   color: var(--muted);
+  font-size: 0.88rem;
+}
+
+/* Group of rows: what it is, its present state, and one action. */
+.grp {
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface);
+  padding: 0 var(--s4);
+}
+
+.rw {
   display: flex;
   align-items: center;
+  gap: var(--s3);
+  width: 100%;
+  min-height: 62px;
+  padding: 9px 0;
+  text-align: left;
+  color: inherit;
+  text-decoration: none;
+}
+
+.rw + .rw,
+.remote ~ .rw {
+  border-top: 1px solid var(--line);
+}
+
+.rw > svg {
+  color: var(--muted);
+  flex: none;
+}
+
+.rw .nm {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rw small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+
+/* One row of choices that may be wider than the screen: it runs off the edge, so it is clear there is more. */
+.strip {
+  display: flex;
   gap: var(--s2);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  margin: 0 calc(-1 * var(--pad));
+  padding: 2px var(--pad);
+}
+
+.strip::-webkit-scrollbar {
+  display: none;
+}
+
+.strip > * {
+  flex: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .strip {
+    flex-wrap: wrap;
+  }
 }
 
 .link-btn {
   font-size: 0.88rem;
+  min-width: 44px;
   text-decoration: underline;
   text-underline-offset: 3px;
   min-height: 44px;
@@ -131,6 +208,7 @@ h2 {
 }
 
 .chip[aria-pressed='true'],
+.chip[aria-selected='true'],
 .chip.primary {
   background: var(--ink);
   border-color: var(--ink);
@@ -148,12 +226,12 @@ h2 {
   opacity: 0.45;
 }
 
-/* Thin line slider with a ring thumb; the 32 px tall input is the touch target. */
+/* Thin line slider with a ring thumb; the 40 px tall input is the touch target. */
 .line-range {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 32px;
+  height: 40px;
   margin: 0;
   background: none;
   cursor: pointer;
@@ -161,14 +239,14 @@ h2 {
 }
 
 .line-range::-webkit-slider-runnable-track {
-  height: 4px;
-  border-radius: 2px;
+  height: 6px;
+  border-radius: 3px;
   background: linear-gradient(to right, var(--ink) var(--p, 50%), var(--line) var(--p, 50%));
 }
 
 .line-range::-moz-range-track {
-  height: 4px;
-  border-radius: 2px;
+  height: 6px;
+  border-radius: 3px;
   background: linear-gradient(to right, var(--ink) var(--p, 50%), var(--line) var(--p, 50%));
 }
 
@@ -182,17 +260,17 @@ h2 {
 
 .line-range::-webkit-slider-thumb {
   -webkit-appearance: none;
-  width: 24px;
-  height: 24px;
-  margin-top: -10px;
+  width: 28px;
+  height: 28px;
+  margin-top: -11px;
   border-radius: 50%;
   background: var(--surface);
   border: 1.5px solid var(--ink);
 }
 
 .line-range::-moz-range-thumb {
-  width: 21px;
-  height: 21px;
+  width: 25px;
+  height: 25px;
   border-radius: 50%;
   background: var(--surface);
   border: 1.5px solid var(--ink);
@@ -308,10 +386,29 @@ dialog {
   border-radius: var(--r-l);
   background: var(--bg);
   color: var(--text);
-  padding: var(--s5);
+  padding: var(--pad);
   width: min(94vw, 420px);
   max-height: 86vh;
   overscroll-behavior: contain;
+}
+
+/* A whole screen opened from a row; the arrow at the top closes it. */
+dialog.page {
+  width: min(560px, 100vw);
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: none;
+  margin: 0 auto;
+  border: 0;
+  border-radius: 0;
+  padding: max(var(--s2), var(--sa-top)) var(--pad) calc(var(--s6) + var(--sa-bottom));
+}
+
+dialog.page[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--s5);
 }
 
 dialog::backdrop {

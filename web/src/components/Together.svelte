@@ -30,7 +30,8 @@
 
 <dialog bind:this={dialog} aria-labelledby="tog-h" onclick={(e) => e.target === dialog && dialog?.close()}>
   <div class="head">
-    <h3 id="tog-h">{t('devices')}</h3>
+    <!-- svelte-ignore a11y_autofocus -->
+    <h3 id="tog-h" tabindex="-1" autofocus>{t('devices')}</h3>
     <button class="icon-btn" aria-label={t('close')} onclick={() => dialog?.close()}><Icon name="close" size={22} /></button>
   </div>
 

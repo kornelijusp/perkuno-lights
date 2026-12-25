@@ -1,19 +1,11 @@
 <script lang="ts">
+  import type { PhoneLink } from '../lib/applink';
   import type { Device } from '../lib/device.svelte';
   import { t } from '../lib/i18n';
 
-  interface Phone {
-    signedIn: boolean;
-    signIn: () => void;
-    linked: boolean;
-    state: 'idle' | 'busy' | 'failed';
-    link: () => void;
-    switched: (on: boolean) => void;
-    unlinked: () => void;
-  }
   // `phone` is set inside the phone app: it links the signed-in account itself. On the decoration's own page
   // (browser) there is nothing to link – it explains how to do it in the app (the old QR/phone-token way is retired).
-  let { device, phone = null }: { device: Device; phone?: Phone | null } = $props();
+  let { device, phone = null }: { device: Device; phone?: PhoneLink | null } = $props();
 
   const r = $derived(device.info?.perkuno?.remote);
   let busy = $state(false);
@@ -32,43 +24,32 @@
     if (await device.setRemote(on)) phone?.switched(on);
     busy = false;
   }
-
-  async function unlink() {
-    if (!confirm(t('unlinkAsk'))) return;
-    busy = true;
-    if (await device.unlinkAll()) phone?.unlinked();
-    busy = false;
-  }
 </script>
 
 {#if r}
-  <section class="remote" data-remote={r.on ? (r.conn ? 'ready' : 'connecting') : 'off'}>
-    <div class="head">
+  <div class="remote" data-remote={r.on ? (r.conn ? 'ready' : 'connecting') : 'off'} data-phone={r.on && phone ? (!phone.signedIn ? 'signed-out' : phone.linked ? 'linked' : phone.state) : undefined}>
+    <div class="rw">
       <span class="nm">{t('remoteTitle')}
-        <small role="status">{r.on ? (r.conn ? `${t('remoteReady')} · ${t('remotePhones', { n: r.phones })}` : t('remoteConnecting')) : ''}</small>
+        <small role="status">{!r.on ? t('remoteDesc') : !r.conn ? t('remoteConnecting') : phone ? t('remoteReady') : `${t('remoteReady')} · ${t('remotePhones', { n: r.phones })}`}</small>
       </span>
       <button class="switch" role="switch" data-sw="remote" aria-checked={r.on} aria-label={t('remoteTitle')} disabled={busy} onclick={toggle}></button>
     </div>
-    {#if !r.on}
-      <p class="note">{t('remoteDesc')}</p>
-    {:else}
-      {#if phone}
-        <p class="note" role="status" data-phone={!phone.signedIn ? 'signed-out' : phone.linked ? 'linked' : phone.state}>
-          {!phone.signedIn ? t('aNeedAccount') : phone.linked ? t('aLinked') : phone.state === 'busy' ? t('aLinking') : phone.state === 'failed' ? t('aLinkFail') : ''}
-        </p>
-      {/if}
-      <div class="acts">
-        {#if phone && !phone.signedIn}
+    {#if r.on && phone && !(phone.signedIn && phone.linked)}
+      <div class="rw ask">
+        <span class="nm" role="status">{!phone.signedIn ? t('aNeedAccount') : phone.state === 'busy' ? t('aLinking') : phone.state === 'failed' ? t('aLinkFail') : t('aNotLinked')}</span>
+        {#if !phone.signedIn}
           <button class="chip primary" data-act="sign-in" onclick={phone.signIn}>{t('aSignIn')}</button>
-        {:else if phone && !phone.linked}
+        {:else}
           <button class="chip primary" data-act="link-this" disabled={busy || !r.conn || phone.state === 'busy'} onclick={phone.link}>{t('aLinkThis')}</button>
-        {:else if !phone}
-          <button class="chip primary" data-act="link-account" onclick={() => dialog?.showModal()}>{t('aLinkThis')}</button>
         {/if}
-        {#if r.phones > 0}<button class="chip" data-act="unlink" disabled={busy} onclick={unlink}>{t('unlinkAll')}</button>{/if}
+      </div>
+    {:else if r.on && !phone}
+      <div class="rw ask">
+        <span class="nm">{t('laWhy')}</span>
+        <button class="chip primary" data-act="link-account" onclick={() => dialog?.showModal()}>{t('aLinkThis')}</button>
       </div>
     {/if}
-  </section>
+  </div>
 {/if}
 
 <dialog bind:this={dialog} aria-labelledby="la-h" data-sheet="link-account" onclick={(e) => e.target === dialog && dialog?.close()}>
@@ -92,37 +73,9 @@
     gap: var(--s2);
     line-height: 1.45;
   }
-  .remote {
-    display: grid;
-    gap: var(--s3);
-    padding: var(--s4) 0;
-    border-top: 1px solid var(--line);
-  }
-  .head {
-    display: flex;
-    align-items: center;
-    gap: var(--s3);
-  }
-  .nm {
-    flex: 1;
-    min-width: 0;
-    font-size: 0.92rem;
-  }
-  .nm small {
-    display: block;
+  .ask .nm {
     color: var(--muted);
-    font-size: 0.82rem;
-    min-height: 1.2em;
-  }
-  .note {
-    margin: 0;
-    color: var(--muted);
-    font-size: 0.86rem;
-  }
-  .acts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--s2);
+    font-size: 0.88rem;
   }
   .box {
     display: grid;

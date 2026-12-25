@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { DEFAULT_FAVS, EFFECTS, PALETTES, SCENES, fxControls, fxDefaults, lookKey, sliderLabel } from './catalog';
 import { effectItems, pickItems, presetItems, sceneItems } from './looks';
-import { whiteAt } from './color';
+import { whiteAt, whiteOf } from './color';
 import { applyPatch } from './wled/patch';
 import type { WledState } from './wled/types';
 
@@ -112,6 +112,9 @@ describe('white temperature and sync patch', () => {
     expect(whiteAt(50)).toEqual([255, 230, 200]);
     expect(whiteAt(100)).toEqual([200, 225, 255]);
     expect(whiteAt(-5)).toEqual([255, 150, 60]);
+    for (let t = 0; t <= 100; t++) expect(whiteOf(whiteAt(t)), String(t)).toBe(t); // the slider shows where the light really is
+    expect(whiteOf([255, 0, 0])).toBeNull();
+    expect(whiteOf(undefined)).toBeNull();
   });
   it('applyPatch merges udpn, transition and reverse', () => {
     const s = applyPatch(state({}), { transition: 0, udpn: { send: true }, seg: { rev: true, c1: 40 } });
